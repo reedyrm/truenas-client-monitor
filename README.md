@@ -156,7 +156,7 @@ Everything the app collects is processed and stored inside the container, in its
 
 **What it reads, all on the NAS itself:**
 - the kernel's connection table and socket counters (byte counts per connection, never packet contents)
-- the TrueNAS API at `127.0.0.1`, to read sessions, shares and app ports. That never leaves the NAS.
+- the TrueNAS API, to read sessions, shares and app ports. With the default `TRUENAS_URL` (`wss://127.0.0.1/api/current`) this connection never leaves the NAS. If you point `TRUENAS_URL` at another address, the app's API key and API replies travel to it.
 - ZFS dataset counters, the neighbour (ARP) table and the NAS's own network addresses
 
 **What the dashboard sends:** pages and data go only to the browsers that open the dashboard, behind `DASHBOARD_PASSWORD` if you set one. The page loads no outside scripts, fonts or images.
@@ -165,10 +165,15 @@ Everything the app collects is processed and stored inside the container, in its
 
 | Request | Goes to | What it reveals | How to turn it off |
 |---|---|---|---|
-| Monthly download of the maker list and the IP-location databases | `standards-oui.ieee.org` and `download.db-ip.com` | Your NAS's public IP and that it downloaded the files, as with any download. No device or IP address from your network is sent. | `LOOKUPS=false` |
-| Reverse DNS (turns IP addresses into names) | The DNS server the NAS already uses, such as your router | The IP addresses being looked up. For devices on your network this normally stays on your LAN. For remote hosts in the outbound view, your DNS server may forward the lookup to the internet, as with any reverse lookup. | Not yet configurable |
+| Monthly download of the maker list and the IP-location databases | `standards-oui.ieee.org` and `download.db-ip.com` | Your NAS's public IP, and that it runs this app (the request names the app's GitHub page as its user agent). Nothing the app collected is sent: the request is a plain file download. | `LOOKUPS=false` |
+| Reverse DNS (turns IP addresses into names) for every address seen, once a day each | The DNS servers set in TrueNAS (Network → Global Configuration). The container uses the NAS's own DNS settings. | The IP addresses being looked up. Whether these leave your network depends on your DNS setup (see below). | Not yet configurable |
 
-With `LOOKUPS=false`, the only thing that can leave your network is reverse DNS lookups of remote hosts, and only if your DNS server forwards them upstream.
+**Where reverse DNS lookups end up:**
+- **Remote hosts** (the outbound view, and any client connecting from the internet): the lookup goes to the internet unless your DNS server has the answer cached. It reaches your DNS provider and the network that owns the address. This is the same lookup any tool showing host names makes.
+- **Devices on your network with private IPv4 addresses** (192.168.x.x, 10.x.x.x, 172.16–31.x.x): if TrueNAS uses your router for DNS, most routers answer these locally and don't forward them. If TrueNAS uses a public DNS server directly (for example 1.1.1.1 or 8.8.8.8), these lookups go to that provider, which can't answer them but does receive them.
+- **Devices on your network with public IPv6 addresses:** these addresses belong to your ISP's range, so the lookup is normally forwarded to the internet like a remote host's.
+
+So with `LOOKUPS=false`, nothing the app collected leaves your network except these reverse DNS lookups, which are IP addresses only.
 
 You can check this yourself: the code is short and open, and the [Diagnostics](#troubleshooting) page lists every data source the app uses.
 
