@@ -146,3 +146,7 @@ DEMO=true DB_PATH=./data/demo.db .venv/bin/uvicorn app.main:app --port 8095
 ```
 
 Pushing to `main` (or a `v*` tag) on GitHub runs the tests and publishes a multi-arch image to `ghcr.io/<owner>/<repo>` via [`.github/workflows/image.yml`](.github/workflows/image.yml).
+
+## License
+
+[MIT](LICENSE). Use, modify, fork and share it freely. It comes as is, with no warranty, and the author is not liable for anything that results from using it.
