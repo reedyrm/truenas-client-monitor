@@ -39,13 +39,61 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
    > - **No behavior change:** firewall rules and routing are untouched. Nothing is logged to disk, and no packet contents are captured. The counters live in memory and vanish when a connection closes.
    > - **Reversible:** delete the Sysctl entry or set it to `0`, then reboot.
    > - **Boot warning without Apps:** if Apps were never set up, connection tracking may not be loaded and TrueNAS can show a harmless error applying the setting at boot.
-2. **Create an API key.** Click the user icon (top right) → My API Keys (or Credentials → Users → API Keys) → Add. A key for a user with read-only admin access is enough.
+2. **Create an API key** for a read-only user. See [Create a read-only API user](#create-a-read-only-api-user) below. Don't use a full admin's key: the app only reads, so read-only admin access is enough.
 3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
    - `TRUENAS_API_KEY`: the key from step 2
    - `DASHBOARD_PASSWORD`: the password for the dashboard (username `admin` by default)
 4. Open `http://<your-nas-ip>:8095`.
 
 The container uses **host networking** and the **NET_ADMIN** capability. It needs both to see the NAS's own connections and to read the kernel's connection table. Data is kept in the `monitor-data` volume. To keep it on a dataset instead, replace that volume with a host path such as `/mnt/<pool>/apps/client-monitor:/data`.
+
+## App icon (optional)
+
+Apps installed with **Install via YAML** show a generic icon in the TrueNAS Apps list, and the compose file has no field to change it. The app ships its own icon, [`app/static/icon.svg`](app/static/icon.svg), which the dashboard also uses as its favicon. Setting it in TrueNAS is an **unofficial tweak**: it edits TrueNAS's internal app metadata, and the change may be reverted when the app is updated or redeployed.
+
+1. Open a shell on the NAS (System → Shell, or SSH) and edit the app's metadata file. The app name is the one shown in the Apps list:
+
+   ```bash
+   sudo cp /mnt/.ix-apps/app_configs/truenas-client-monitor/metadata.yaml ~/metadata.yaml.bak
+   sudo nano /mnt/.ix-apps/app_configs/truenas-client-monitor/metadata.yaml
+   ```
+
+2. Inside the `metadata:` section, set the `icon:` line (add it if it's missing) to:
+
+   ```yaml
+     icon: https://cdn.jsdelivr.net/gh/reedyrm/truenas-client-monitor@main/app/static/icon.svg
+   ```
+
+   Use the jsDelivr link, not a `raw.githubusercontent.com` link. GitHub serves raw SVGs as plain text, so browsers won't show them as images. Don't point it at the dashboard on port 8095 either. That URL is behind the dashboard password, and over plain HTTP the TrueNAS UI (on HTTPS) will block it.
+
+3. Reload the Apps page.
+
+If the icon doesn't change, some TrueNAS versions read the icon from the shared file `/mnt/.ix-apps/metadata.yaml`, under the app's entry. Make the same edit there. To undo the change, restore the backup.
+
+## Create a read-only API user
+
+TrueNAS SCALE 24.04 and later include a **Read-Only Administrator** role (`READONLY_ADMIN`). A user with this role can view all settings, shares and sessions but can't change anything. They also can't see secrets such as passwords or keys. That's everything the app needs.
+
+**1. Create the user.** Go to Credentials → Users → Add.
+
+- Username: something recognizable, such as `client-monitor`
+- Full Name: `TrueNAS Client Monitor`
+- Password: set a strong one, or tick **Disable Password** if your version offers it. The app signs in with the API key only.
+- Give the user read-only admin access. How you do this depends on your version:
+  - **25.10 and later:** under **Access**, turn on **TrueNAS Access** and set the role to **Read-Only Admin**. Leave SMB, SSH and Shell access off.
+  - **24.10 and 25.04:** in **Auxiliary Groups**, add **`truenas_readonly_administrators`**. Don't add `builtin_administrators`, because that group gives full admin. Leave the shell set to `nologin` and SSH off.
+- Save.
+
+**2. Create an API key for that user.** Go to Credentials → Users → API Keys (on some versions, the user icon at top right → My API Keys) → Add.
+
+- Name: `client-monitor`
+- Username: the user you just created. If your version doesn't let you choose the user, sign in to the web UI as that user and create the key under **My API Keys**.
+- Expiration: optional. If you set one, renew the key before it expires, or the share and app labels will stop updating.
+- Save. **Copy the key now**, because TrueNAS shows it only once. Use it as `TRUENAS_API_KEY`.
+
+**3. Check the access** (optional). Go to Credentials → Groups → Privileges (or Credentials → Privileges) and open **Read-Only Administrator** to see the roles it grants. For narrower access, you can instead create a custom privilege with only the `*_READ` roles for sharing (SMB, NFS, iSCSI), apps and system info. Map it to a local group and put the user in that group. If share or app labels go missing afterwards, the privilege is missing a role. Check the app's logs for permission errors.
+
+To revoke access later, delete the API key, or disable the user.
 
 ## Settings
 
