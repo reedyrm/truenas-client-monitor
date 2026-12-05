@@ -31,6 +31,13 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
    - Enabled: checked
 
    Without it the app still works, but it counts only TCP traffic to the NAS itself and misses app traffic.
+
+   > **What this setting costs.** It adds packet and byte counters to connections the kernel already tracks. Docker turns connection tracking on as soon as Apps are in use.
+   > - **Overhead:** about 32 bytes of memory per open connection and one counter update per packet. That's negligible at home or small-office traffic levels. It might be measurable on 10–25 GbE links at very high packet rates.
+   > - **Applies to new connections only:** connections already open when you turn it on stay uncounted until they reconnect. Restart the SMB service, or reboot, to start from a clean slate.
+   > - **No behavior change:** firewall rules and routing are untouched. Nothing is logged to disk, and no packet contents are captured. The counters live in memory and vanish when a connection closes.
+   > - **Reversible:** delete the Sysctl entry or set it to `0`, then reboot.
+   > - **Boot warning without Apps:** if Apps were never set up, connection tracking may not be loaded and TrueNAS can show a harmless error applying the setting at boot.
 2. **Create an API key.** Click the user icon (top right) → My API Keys (or Credentials → Users → API Keys) → Add. A key for a user with read-only admin access is enough.
 3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
    - `TRUENAS_API_KEY`: the key from step 2
