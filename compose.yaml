@@ -15,6 +15,8 @@ services:
       DASHBOARD_USER: admin
       DASHBOARD_PASSWORD: "CHANGE ME"
       RETENTION_DAYS: "30"
+      # Monthly download of the free device-maker and IP-location lists. Lookups stay on the NAS.
+      LOOKUPS: "true"
     volumes:
       - monitor-data:/data
 

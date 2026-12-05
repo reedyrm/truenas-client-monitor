@@ -7,13 +7,13 @@ import time
 from . import db, services
 
 CLIENTS = [
-    ("192.168.1.20", "aa:bb:cc:00:00:20", "media-player.lan", [("tcp", 32400, 9e6), ("tcp", 445, 4e5)]),
-    ("192.168.1.31", "aa:bb:cc:00:00:31", "workstation.lan", [("tcp", 445, 3e6), ("tcp", 22, 2e4)]),
-    ("192.168.1.42", "aa:bb:cc:00:00:42", "backup-server.lan", [("tcp", 2049, 5e6)]),
-    ("192.168.1.55", "aa:bb:cc:00:00:55", "laptop.lan", [("tcp", 445, 8e5), ("tcp", 443, 5e4)]),
-    ("192.168.1.60", "aa:bb:cc:00:00:60", "hypervisor.lan", [("tcp", 3260, 2e6)]),
-    ("192.168.1.77", "aa:bb:cc:00:00:77", "phone.lan", [("tcp", 8096, 6e5)]),
-    ("192.168.1.90", "aa:bb:cc:00:00:90", None, [("tcp", 445, 1e5)]),
+    ("192.168.1.20", "00:1a:2b:00:00:20", "media-player.lan", [("tcp", 32400, 9e6), ("tcp", 445, 4e5)]),
+    ("192.168.1.31", "00:1a:2c:00:00:31", "workstation.lan", [("tcp", 445, 3e6), ("tcp", 22, 2e4)]),
+    ("192.168.1.42", "00:1a:2d:00:00:42", "backup-server.lan", [("tcp", 2049, 5e6)]),
+    ("192.168.1.55", "00:1a:2c:00:00:55", "laptop.lan", [("tcp", 445, 8e5), ("tcp", 443, 5e4)]),
+    ("192.168.1.60", "00:1a:2d:00:00:60", "hypervisor.lan", [("tcp", 3260, 2e6)]),
+    ("192.168.1.77", "06:5e:91:00:00:77", "phone.lan", [("tcp", 8096, 6e5)]),
+    ("192.168.1.90", "00:1a:2e:00:00:90", None, [("tcp", 445, 1e5)]),
 ]
 OUTBOUND = [
     ("203.0.113.10", "update-mirror.example", [("tcp", 443, 4e5)]),
@@ -30,6 +30,52 @@ CONTEXT = [
     ("192.168.1.90", "smb", "(connected, no share open)", "guest"),
 ]
 APP_PORTS = {("tcp", 32400): "plex", ("tcp", 8096): "jellyfin"}
+# Clearly fictional names; documentation-range IPs and private-use ASNs only.
+VENDORS = {"001A2B": "Example Media Devices", "001A2C": "Example Computers", "001A2D": "Example Servers",
+           "001A2E": "Example Electronics"}
+GEO = {
+    "203.0.113.10": {"country": "US", "country_name": "United States", "org": "Example Mirror Network", "asn": 64500},
+    "198.51.100.7": {"country": "NL", "country_name": "Netherlands", "org": "Example Cloud Storage", "asn": 64501},
+    "192.0.2.53": {"country": "DE", "country_name": "Germany", "org": "Example DNS", "asn": 64502},
+}
+DATASET_OF = {"media": "tank/media", "projects": "tank/projects", "home": "tank/home", "photos": "tank/photos"}
+NFS_DATASET = "tank/backups"
+
+
+def install_lookups(lookups):
+    with lookups.lock:
+        lookups.vendors = dict(VENDORS)
+    lookups.overrides = dict(GEO)
+
+
+def _dataset_rows(traffic_rows, rng):
+    """Dataset I/O consistent with the simulated SMB/NFS traffic, plus some app and local activity."""
+    shares = {}
+    for ip, kind, detail, _ in CONTEXT:
+        name = detail.split(" ", 1)[0]
+        if kind == "smb" and name in DATASET_OF:
+            shares.setdefault(ip, []).append(DATASET_OF[name])
+        elif kind == "nfs":
+            shares.setdefault(ip, []).append(NFS_DATASET)
+    out = {}
+    for ts, ip, direction, _proto, port, _label, to_peer, from_peer in traffic_rows:
+        if direction != "inbound":
+            continue
+        if port in (445, 2049) and shares.get(ip):
+            targets = shares[ip]
+            weights = [1.0] if len(targets) == 1 else [0.7] + [0.3 / (len(targets) - 1)] * (len(targets) - 1)
+            for ds, weight in zip(targets, weights):
+                key = (ts, ds, ip)
+                r, w = out.get(key, (0, 0))
+                out[key] = (r + int(to_peer * 0.92 * weight), w + int(from_peer * 0.85 * weight))
+        elif port in (32400, 8096):  # streaming apps read media locally: not tied to a share session
+            key = (ts, "tank/media", "")
+            r, w = out.get(key, (0, 0))
+            out[key] = (r + int(to_peer * 0.95), w)
+    if traffic_rows:
+        ts = traffic_rows[0][0]
+        out[(ts, "tank/ix-apps", "")] = (int(rng.uniform(2e5, 2e6)), int(rng.uniform(5e5, 4e6)))
+    return [(ts, ds, ip, r, w) for (ts, ds, ip), (r, w) in out.items() if r or w]
 
 
 def _rows_for_minute(ts, rng):
@@ -60,13 +106,17 @@ def seed(days=7):
     with db.connect() as conn:
         if conn.execute("SELECT COUNT(*) FROM traffic").fetchone()[0]:
             return
-    batch = []
+    batch, io_batch = [], []
     for ts in range(now - days * 86400, now + 1, 60):
-        batch.extend(_rows_for_minute(ts, rng))
+        rows = _rows_for_minute(ts, rng)
+        batch.extend(rows)
+        io_batch.extend(_dataset_rows(rows, rng))
         if len(batch) > 20000:
             db.add_traffic(batch)
-            batch = []
+            db.add_dataset_io(io_batch)
+            batch, io_batch = [], []
     db.add_traffic(batch)
+    db.add_dataset_io(io_batch)
     seen = {ip: mac for ip, mac, _, _ in CLIENTS} | {ip: None for ip, _, _ in OUTBOUND}
     db.touch_peers(seen, now)
     for ip, _, host, _ in CLIENTS:
@@ -81,6 +131,8 @@ def live_loop():
     while True:
         time.sleep(60)
         now = int(time.time()) // 60 * 60
-        db.add_traffic(_rows_for_minute(now, rng))
+        rows = _rows_for_minute(now, rng)
+        db.add_traffic(rows)
+        db.add_dataset_io(_dataset_rows(rows, rng))
         db.touch_peers({ip: mac for ip, mac, _, _ in CLIENTS}, now)
         db.add_context(CONTEXT, now)

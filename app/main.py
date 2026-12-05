@@ -10,9 +10,11 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import collector, config, db
+from . import collector, config, db, diagnostics
+from .lookups import lookups
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger().addHandler(diagnostics.recent_log)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 Direction = Literal["inbound", "outbound"]
@@ -55,6 +57,11 @@ def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
+@app.get("/diagnostics")
+def diagnostics_page():
+    return FileResponse(os.path.join(STATIC_DIR, "diagnostics.html"))
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -62,7 +69,13 @@ def healthz():
 
 @app.get("/api/status")
 def status():
-    return collector.state.snapshot()
+    return {**collector.state.snapshot(), "version": config.APP_VERSION}
+
+
+@app.get("/api/diagnostics")
+def diagnostics_report(redact: bool = False):
+    data = diagnostics.report()
+    return diagnostics.redact(data) if redact else data
 
 
 @app.get("/api/summary")
@@ -72,7 +85,14 @@ def summary(hours: float = Hours, direction: Direction = "inbound"):
 
 @app.get("/api/peers")
 def peers(hours: float = Hours, direction: Direction = "inbound"):
-    return db.peers(hours, direction)
+    return [lookups.enrich(p) for p in db.peers(hours, direction)]
+
+
+@app.get("/api/datasets")
+def datasets(hours: float = Hours, peer: str | None = None):
+    if peer:
+        return db.peer_datasets(hours, peer)
+    return db.datasets(hours)
 
 
 @app.get("/api/services")

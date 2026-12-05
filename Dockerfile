@@ -10,7 +10,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
-ENV PYTHONUNBUFFERED=1 \
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION} \
+    PYTHONUNBUFFERED=1 \
     DB_PATH=/data/monitor.db \
     PORT=8095
 VOLUME /data

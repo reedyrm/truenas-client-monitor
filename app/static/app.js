@@ -7,7 +7,7 @@ const ui = {
   direction: "inbound",
   hours: 24,
   sort: { key: "to_peer", dir: "descending" },
-  tableView: { ts: false, svc: false },
+  tableView: { ts: false, svc: false, ds: false },
   data: {},
   openPeer: null,
   colors: new ColorKeeper(SERIES_SLOTS),
@@ -16,11 +16,11 @@ const ui = {
 const TEXT = {
   inbound: {
     toPeer: "Pulled from NAS", fromPeer: "Sent to NAS", peers: "Active clients", peersTitle: "Clients",
-    tsTitle: "Traffic by client", who: "Client",
+    tsTitle: "Traffic by client", who: "Client", network: "Maker or network",
   },
   outbound: {
     toPeer: "Uploaded by NAS", fromPeer: "Downloaded by NAS", peers: "Remote hosts", peersTitle: "Remote hosts the NAS talked to",
-    tsTitle: "Traffic by remote host", who: "Remote host",
+    tsTitle: "Traffic by remote host", who: "Remote host", network: "Company and country",
   },
 };
 
@@ -41,16 +41,29 @@ function peerName(p) {
   return p.alias || p.hostname || p.ip;
 }
 
+function networkText(p) {
+  const parts = [];
+  if (p.org) parts.push(p.org);
+  else if (p.vendor) parts.push(p.vendor);
+  if (p.country_name) parts.push(p.country_name);
+  return parts.join(" · ");
+}
+
+function clientLabel(c) {
+  return c.label || c.ip;
+}
+
 async function refresh() {
   try {
-    const [status, summary, peers, services, ts] = await Promise.all([
+    const [status, summary, peers, services, ts, datasets] = await Promise.all([
       api("/api/status"),
       api(`/api/summary?${query()}`),
       api(`/api/peers?${query()}`),
       api(`/api/services?${query()}`),
       api(`/api/timeseries?${query()}`),
+      ui.direction === "inbound" ? api(`/api/datasets?hours=${ui.hours}`) : Promise.resolve([]),
     ]);
-    ui.data = { status, summary, peers, services, ts };
+    ui.data = { status, summary, peers, services, ts, datasets };
     render();
     document.getElementById("updated").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
     const typing = document.activeElement && document.activeElement.tagName === "INPUT";
@@ -66,12 +79,14 @@ function render() {
   renderTiles();
   renderTimeseries();
   renderServices();
+  renderDatasets();
   renderPeers();
 }
 
 function renderStatus() {
   const s = ui.data.status;
   document.getElementById("host").textContent = s.hostname || "";
+  document.getElementById("version").textContent = s.version ? `Version ${s.version}` : "";
   const pills = [];
   if (s.demo) {
     pills.push(pill("warn", "!", "Demo data"));
@@ -108,12 +123,16 @@ function renderBanners() {
     banners.push(banner("", "Share, user and app names are off",
       "Add a TrueNAS API key (TRUENAS_API_KEY) so traffic is labelled with SMB shares, NFS exports, iSCSI targets and installed apps."));
   } else if (!s.demo && s.api_status === "error") {
-    banners.push(banner("", "Can't reach the TrueNAS API", s.api_error || ""));
+    banners.push(banner("", "Can't reach the TrueNAS API", [s.api_error || "", " ", diagLink()]));
   }
   if (!s.demo && s.collector_error) {
-    banners.push(banner("", "The traffic collector hit an error", s.collector_error));
+    banners.push(banner("", "The traffic collector hit an error", [s.collector_error, " ", diagLink()]));
   }
   document.getElementById("banners").replaceChildren(...banners);
+}
+
+function diagLink() {
+  return el("a", { href: "/diagnostics", text: "Open Diagnostics" });
 }
 
 function banner(kind, title, body) {
@@ -184,6 +203,33 @@ function renderServices() {
   barChart(chart, rows, { ariaLabel: "Data per purpose" });
 }
 
+function renderDatasets() {
+  const card = document.getElementById("datasets-card");
+  card.hidden = ui.direction !== "inbound";
+  if (card.hidden) return;
+  const chart = document.getElementById("ds-chart");
+  const rows = ui.data.datasets.map((d) => {
+    const breakdown = [["Read", Fmt.bytes(d.nread)], ["Written", Fmt.bytes(d.nwritten)]];
+    for (const c of d.clients) breakdown.push([`≈ ${clientLabel(c)}`, Fmt.bytes(c.nread + c.nwritten)]);
+    const un = d.unattributed.nread + d.unattributed.nwritten;
+    if (un > 0) breakdown.push(["Apps, local jobs or unknown", Fmt.bytes(un)]);
+    return { label: d.dataset, value: d.nread + d.nwritten, breakdown, d };
+  });
+  const empty = ui.data.status.demo || ui.data.status.zfs_available !== false
+    ? "No dataset activity recorded in this range yet."
+    : "ZFS dataset counters aren't visible to the app. See Diagnostics.";
+  if (ui.tableView.ds) {
+    if (!rows.length) return emptyState(chart, empty);
+    return dataTable(chart, [
+      { label: "Dataset", value: (r) => r.label },
+      { label: "Read", num: true, value: (r) => Fmt.bytes(r.d.nread) },
+      { label: "Written", num: true, value: (r) => Fmt.bytes(r.d.nwritten) },
+      { label: "Main clients (estimated)", value: (r) => r.d.clients.map(clientLabel).join(", ") || "—" },
+    ], rows);
+  }
+  barChart(chart, rows, { ariaLabel: "Data per dataset", restNoun: "Datasets", emptyText: empty, color: cssVar("--series-3") });
+}
+
 function purposeChips(p) {
   const chips = [];
   for (const c of p.context.slice(0, 4)) {
@@ -202,6 +248,7 @@ function renderPeers() {
     { key: "name", label: t.who },
     { key: "to_peer", label: t.toPeer, num: true },
     { key: "from_peer", label: t.fromPeer, num: true },
+    { key: "network", label: t.network },
     { key: "purpose", label: "Purpose", sortable: false },
     { key: "last_seen", label: "Last seen", num: true },
   ];
@@ -217,7 +264,8 @@ function renderPeers() {
   }));
 
   const sign = ui.sort.dir === "ascending" ? 1 : -1;
-  const value = (p) => (ui.sort.key === "name" ? peerName(p).toLowerCase() : p[ui.sort.key] || 0);
+  const value = (p) => (ui.sort.key === "name" ? peerName(p).toLowerCase()
+    : ui.sort.key === "network" ? networkText(p).toLowerCase() : p[ui.sort.key] || 0);
   const peers = [...ui.data.peers].sort((a, b) => (value(a) > value(b) ? sign : value(a) < value(b) ? -sign : 0));
   const body = document.querySelector("#peers tbody");
   if (!peers.length) {
@@ -231,6 +279,7 @@ function renderPeers() {
         el("div", { class: "ip", text: [p.ip, p.mac].filter(Boolean).join(" · ") })),
       el("td", { class: "num", text: Fmt.bytes(p.to_peer) }),
       el("td", { class: "num", text: Fmt.bytes(p.from_peer) }),
+      el("td", { class: "network", text: networkText(p) || "—" }),
       el("td", {}, purposeChips(p)),
       el("td", { class: "num muted", text: Fmt.ago(p.last_seen) }),
     );
@@ -254,11 +303,12 @@ async function renderDrawer(ip, focus) {
   const drawer = document.getElementById("drawer");
   const t = TEXT[ui.direction];
   const p = ui.data.peers.find((x) => x.ip === ip) || { ip, to_peer: 0, from_peer: 0, services: [], context: [] };
-  let ts, services;
+  let ts, services, datasets;
   try {
-    [ts, services] = await Promise.all([
+    [ts, services, datasets] = await Promise.all([
       api(`/api/timeseries?${query({ peer: ip })}`),
       api(`/api/services?${query({ peer: ip })}`),
+      ui.direction === "inbound" ? api(`/api/datasets?hours=${ui.hours}&peer=${encodeURIComponent(ip)}`) : Promise.resolve(null),
     ]);
   } catch (err) {
     drawer.replaceChildren(el("p", { text: `Couldn't load details: ${err.message}` }));
@@ -283,11 +333,16 @@ async function renderDrawer(ip, focus) {
     el("span", {}, el("span", { class: "key", style: { background: colorTo } }), t.toPeer),
     el("span", {}, el("span", { class: "key", style: { background: colorFrom } }), t.fromPeer));
 
+  const fact = (label, value) => (value ? [el("dt", { text: label }), el("dd", { text: value })] : []);
   const facts = el("dl", { class: "facts" },
-    el("dt", { text: "IP address" }), el("dd", { text: p.ip }),
-    el("dt", { text: "MAC address" }), el("dd", { text: p.mac || "unknown (not on the local network or not seen)" }),
-    el("dt", { text: "Reverse DNS" }), el("dd", { text: p.hostname || "none" }),
-    el("dt", { text: "Last seen" }), el("dd", { text: p.last_seen ? Fmt.dateTime(p.last_seen) : "—" }));
+    fact("IP address", p.ip),
+    fact("MAC address", p.mac || "unknown (not on the local network or not seen yet)"),
+    fact("Maker", p.mac ? (p.vendor || "not in the IEEE registry") : null),
+    fact("Company", p.org ? `${p.org}${p.asn ? ` (AS${p.asn})` : ""}` : null),
+    fact("Country", p.country_name ? `${p.country_name} (${p.country})` : null),
+    fact("Reverse DNS", p.hostname || "none"),
+    fact("Last seen", p.last_seen ? Fmt.dateTime(p.last_seen) : "—"));
+  const dsChart = el("div", { class: "chart" });
 
   const contextList = p.context.length
     ? el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Type" }), el("th", { text: "Share / target" }), el("th", { text: "User" }), el("th", { class: "num", text: "Last seen" }))),
@@ -309,6 +364,7 @@ async function renderDrawer(ip, focus) {
     el("section", {}, el("h3", { text: "Over time" }), legend, chart),
     el("section", {}, el("h3", { text: "What it's used for" }), svcChart),
     el("section", {}, el("h3", { text: "Shares and sessions" }), contextList),
+    datasets ? el("section", {}, el("h3", { text: "Datasets it read and wrote (estimated)" }), dsChart) : null,
     el("section", {}, el("h3", { text: "Device" }), facts),
   );
   drawer.hidden = false;
@@ -322,6 +378,13 @@ async function renderDrawer(ip, focus) {
     label: s.service, value: s.to_peer + s.from_peer,
     breakdown: [[t.toPeer, Fmt.bytes(s.to_peer)], [t.fromPeer, Fmt.bytes(s.from_peer)]],
   })), { maxRows: 6 });
+  if (datasets) {
+    barChart(dsChart, datasets.map((d) => ({
+      label: d.dataset, value: d.nread + d.nwritten,
+      breakdown: [["Read", Fmt.bytes(d.nread)], ["Written", Fmt.bytes(d.nwritten)]],
+    })), { maxRows: 6, restNoun: "Datasets", color: cssVar("--series-3"),
+      emptyText: "No dataset activity linked to this device. It's linked through its SMB or NFS sessions." });
+  }
 }
 
 function bindSegment(id, apply) {
@@ -353,7 +416,7 @@ function init() {
     const key = btn.dataset.tableToggle;
     ui.tableView[key] = !ui.tableView[key];
     btn.textContent = ui.tableView[key] ? "Chart" : "Table";
-    if (key === "ts") renderTimeseries(); else renderServices();
+    if (key === "ts") renderTimeseries(); else if (key === "ds") renderDatasets(); else renderServices();
   }));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.openPeer) closeDrawer(); });
   let resizeTimer;

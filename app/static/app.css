@@ -183,3 +183,32 @@ dl.facts dd { margin: 0; word-break: break-all; }
 @media (forced-colors: active) {
   .key, .swatch { forced-color-adjust: none; }
 }
+
+.top-right { display: flex; align-items: center; gap: 12px; }
+a.ghost { color: inherit; text-decoration: none; font-size: 13px; }
+.banner a { color: var(--accent); }
+td.network { color: var(--text-secondary); font-size: 13px; max-width: 220px; }
+.footer { max-width: 1320px; margin: 0 auto; padding: 0 24px 32px; display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; font-size: 12px; }
+.footer a { color: inherit; }
+[hidden] { display: none !important; }
+
+/* Diagnostics page */
+.checks { display: grid; gap: 0; }
+.check { display: grid; grid-template-columns: 28px minmax(180px, 260px) 1fr; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--grid); }
+.check:last-child { border-bottom: 0; }
+.check .icon { font-weight: 700; text-align: center; }
+.check.ok .icon { color: var(--status-good); }
+.check.warn .icon { color: var(--status-warning); }
+.check.fail .icon { color: var(--status-critical); }
+.check.off .icon { color: var(--text-secondary); }
+.check .name { font-weight: 600; word-break: break-word; }
+.check .hint { grid-column: 3; color: var(--text-secondary); font-size: 13px; }
+.check details { grid-column: 3; font-size: 12px; }
+.check summary { cursor: pointer; color: var(--text-secondary); }
+pre.raw { background: var(--wash); padding: 10px; border-radius: 8px; overflow: auto; max-height: 320px; font-size: 12px; margin: 6px 0 0; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 720px) {
+  .check { grid-template-columns: 28px 1fr; }
+  .check .detail, .check .hint, .check details { grid-column: 2; }
+}
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

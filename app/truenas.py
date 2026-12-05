@@ -6,6 +6,8 @@ import json
 import logging
 import re
 import ssl
+import time
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit, urlunsplit
 
 import websocket
@@ -13,6 +15,8 @@ import websocket
 log = logging.getLogger("truenas")
 
 IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
+SECRET_KEY = re.compile(r"key|secret|pass|token|cert|private|cred", re.I)
+SMB_PATH = re.compile(r"\((/[^()]*)\)$")
 
 
 class TrueNASError(Exception):
@@ -67,6 +71,8 @@ class Client:
         self._ws = None
         self._legacy = False
         self._ids = itertools.count(1)
+        self.endpoint = None
+        self.calls = {}  # "method params" -> result summary, for the Diagnostics page
 
     def _sslopt(self):
         if self.verify_tls:
@@ -90,6 +96,7 @@ class Client:
                 last_error = exc
                 continue
             self._ws, self._legacy = ws, legacy
+            self.endpoint = url
             if legacy:
                 self._send({"msg": "connect", "version": "1", "support": ["1"]})
                 reply = self._recv()
@@ -101,6 +108,10 @@ class Client:
             log.info("connected to TrueNAS API at %s", url)
             return
         raise TrueNASError(f"could not reach TrueNAS API: {last_error}")
+
+    @property
+    def connected(self):
+        return self._ws is not None
 
     def close(self):
         if self._ws:
@@ -133,11 +144,41 @@ class Client:
             return message.get("result")
 
     def try_call(self, method, params=None):
+        name = " ".join([method, *map(str, params or [])])
+        started = time.monotonic()
         try:
-            return self.call(method, params)
+            result = self.call(method, params)
         except TrueNASError as exc:
             log.debug("%s unavailable: %s", method, exc)
+            self.calls[name] = {"ok": False, "error": str(exc)[:500], "at": int(time.time()),
+                                "ms": round((time.monotonic() - started) * 1000)}
             return None
+        self.calls[name] = {
+            "ok": True, "error": None, "at": int(time.time()), "ms": round((time.monotonic() - started) * 1000),
+            "count": len(result) if isinstance(result, (list, dict)) else None,
+            "sample": sample(result),
+        }
+        return result
+
+
+def _scrub(value):
+    if isinstance(value, dict):
+        return {k: ("(hidden)" if SECRET_KEY.search(str(k)) else _scrub(v)) for k, v in list(value.items())[:40]}
+    if isinstance(value, list):
+        return [_scrub(v) for v in value[:5]]
+    if isinstance(value, str) and len(value) > 200:
+        return value[:200] + "…"
+    return value
+
+
+def sample(result):
+    """The first item of an API result with secret-looking fields hidden, for troubleshooting."""
+    first = result
+    if isinstance(result, list):
+        first = result[0] if result else None
+    elif isinstance(result, dict) and result and all(isinstance(v, dict) for v in result.values()):
+        first = next(iter(result.values()))
+    return _scrub(first)
 
 
 def parse_smb(sessions, shares, share_paths):
@@ -221,8 +262,43 @@ def parse_app_ports(apps):
     return ports
 
 
+def entry_path(kind, detail):
+    """The filesystem path in a context entry's detail, if it has one."""
+    if kind == "smb":
+        match = SMB_PATH.search(detail or "")
+        return match.group(1) if match else None
+    if kind == "nfs" and (detail or "").startswith("NFSv3 /"):
+        return detail[len("NFSv3 "):]
+    return None
+
+
+def parse_nfs_exports(shares):
+    paths = []
+    for share in _as_list(shares):
+        if not isinstance(share, dict) or share.get("enabled") is False:
+            continue
+        if isinstance(share.get("path"), str) and share["path"]:
+            paths.append(share["path"])
+        paths.extend(p for p in share.get("paths") or [] if isinstance(p, str))
+    return paths
+
+
+@dataclass
+class Context:
+    entries: list = field(default_factory=list)
+    app_ports: dict = field(default_factory=dict)
+    hostname: str | None = None
+    nfs_exports: list = field(default_factory=list)
+
+    @property
+    def sessions(self):
+        """[(peer_ip, kind, path or None)] for file-share sessions."""
+        return [(ip, kind, entry_path(kind, detail)) for ip, kind, detail, _ in self.entries if kind in ("smb", "nfs")]
+
+
 def fetch_context(client):
-    """Returns (context_entries, app_ports, hostname)."""
+    if not client.connected:
+        client.connect()  # raises, so an unreachable API or a rejected key is reported instead of hidden
     share_paths = {
         s.get("name"): s.get("path")
         for s in _as_list(client.try_call("sharing.smb.query"))
@@ -237,4 +313,5 @@ def fetch_context(client):
     entries += parse_iscsi(client.try_call("iscsi.global.sessions"))
     app_ports = parse_app_ports(client.try_call("app.query"))
     info = client.try_call("system.info") or {}
-    return entries, app_ports, info.get("hostname")
+    nfs_exports = parse_nfs_exports(client.try_call("sharing.nfs.query"))
+    return Context(entries, app_ports, info.get("hostname"), nfs_exports)

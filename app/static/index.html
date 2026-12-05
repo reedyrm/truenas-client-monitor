@@ -13,7 +13,10 @@
       <h1>TrueNAS Client Monitor</h1>
       <span id="host" class="muted"></span>
     </div>
-    <div id="status" class="status" aria-live="polite"></div>
+    <div class="top-right">
+      <div id="status" class="status" aria-live="polite"></div>
+      <a class="ghost" href="/diagnostics">Diagnostics</a>
+    </div>
   </header>
 
   <main>
@@ -61,6 +64,17 @@
       </div>
     </section>
 
+    <section class="card" id="datasets-card">
+      <div class="card-head">
+        <div>
+          <h2>Datasets</h2>
+          <p class="sub">Data read from and written to each dataset. Hover a bar to see which clients it's estimated to come from</p>
+        </div>
+        <button type="button" class="ghost" data-table-toggle="ds">Table</button>
+      </div>
+      <div id="ds-chart" class="chart"></div>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <div>
@@ -76,6 +90,11 @@
       </div>
     </section>
   </main>
+
+  <footer class="footer muted">
+    <span id="version"></span>
+    <span>Device makers from the IEEE registry. <a href="https://db-ip.com" rel="noopener">IP Geolocation by DB-IP</a> (CC BY 4.0).</span>
+  </footer>
 
   <aside id="drawer" class="drawer viz-root" hidden aria-labelledby="drawer-title" role="dialog"></aside>
 
