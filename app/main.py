@@ -28,7 +28,12 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="TrueNAS Client Monitor", lifespan=lifespan, docs_url=None, redoc_url=None)
+# FastAPI's built-in OpenTelemetry support is switched off completely, so no setting or environment
+# variable (such as FASTAPI_OTEL_AUTO_CONFIGURE) can make the app export traces, metrics or logs.
+TELEMETRY_OFF = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
+
+app = FastAPI(title="TrueNAS Client Monitor", lifespan=lifespan, docs_url=None, redoc_url=None,
+              telemetry=TELEMETRY_OFF)
 
 
 @app.middleware("http")

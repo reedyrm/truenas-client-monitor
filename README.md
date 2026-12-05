@@ -159,7 +159,7 @@ To revoke access later, delete the API key, or disable the user.
 
 ## Privacy: your data stays on the NAS
 
-Everything the app collects is processed and stored inside the container, in its `monitor-data` volume on your NAS. There's no cloud service, account, telemetry, analytics or "phone home". The app never uploads traffic records, device names, share names, user names or any other data it collects.
+Everything the app collects is processed and stored inside the container, in its `monitor-data` volume on your NAS. There's no cloud service, account, telemetry, analytics or "phone home". The web framework's optional OpenTelemetry support is switched off in the code, so no environment variable can turn on exporting. The app never uploads traffic records, device names, share names, user names or any other data it collects.
 
 **What it reads, all on the NAS itself:**
 - the kernel's connection table and socket counters (byte counts per connection, never packet contents)

@@ -78,3 +78,9 @@ def test_reverse_dns_setting(client, monkeypatch):
     monkeypatch.setattr(config, "REVERSE_DNS", True)
     REAL_START()
     assert "resolver_loop" in started
+
+
+def test_fastapi_telemetry_is_off(monkeypatch):
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    cfg = main.app._telemetry
+    assert not any(cfg[k] for k in ("tracing", "metrics", "logs", "operation_spans", "auto_configure"))
