@@ -1,5 +1,10 @@
 # TrueNAS Client Monitor
 
+[![Build image](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/image.yml/badge.svg)](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/image.yml)
+[![CodeQL](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/codeql.yml/badge.svg)](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/codeql.yml)
+[![Security scan](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/security.yml/badge.svg)](https://github.com/reedyrm/truenas-client-monitor/actions/workflows/security.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/reedyrm/truenas-client-monitor/badge)](https://scorecard.dev/viewer/?uri=github.com/reedyrm/truenas-client-monitor)
+
 A small dashboard app for TrueNAS SCALE (24.10 and later) that shows **which devices use your NAS, how much data each one pulls and sends, and what for**. "What for" means the SMB share and user, NFS export, iSCSI target, installed app (Plex, Jellyfin and so on) or service.
 
 It runs as a single container installed with **Apps → Discover Apps → Install via YAML**. Nothing in it is specific to one NAS.

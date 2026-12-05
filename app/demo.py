@@ -55,7 +55,7 @@ def _rows_for_minute(ts, rng):
 
 
 def seed(days=7):
-    rng = random.Random(7)
+    rng = random.Random(7)  # nosec B311  # simulated demo data, not security-related
     now = int(time.time()) // 60 * 60
     with db.connect() as conn:
         if conn.execute("SELECT COUNT(*) FROM traffic").fetchone()[0]:
@@ -77,7 +77,7 @@ def seed(days=7):
 
 
 def live_loop():
-    rng = random.Random()
+    rng = random.Random()  # nosec B311  # simulated demo data, not security-related
     while True:
         time.sleep(60)
         now = int(time.time()) // 60 * 60

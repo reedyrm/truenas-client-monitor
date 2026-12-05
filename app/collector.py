@@ -2,7 +2,7 @@ import json
 import logging
 import os
 import socket
-import subprocess
+import subprocess  # nosec B404  # only fixed argument lists are run, never a shell
 import threading
 import time
 from collections import defaultdict
@@ -49,7 +49,7 @@ state = State()
 
 
 def _run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True).stdout
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True).stdout  # nosec B603  # cmd is a constant list
 
 
 def read_host_networks():

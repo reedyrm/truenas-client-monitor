@@ -106,8 +106,8 @@ class Client:
         if self._ws:
             try:
                 self._ws.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("error closing API connection: %s", exc)
         self._ws = None
 
     def _send(self, payload):
