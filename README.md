@@ -33,7 +33,6 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
    Without it the app still works, but it counts only TCP traffic to the NAS itself and misses app traffic.
 2. **Create an API key.** Click the user icon (top right) → My API Keys (or Credentials → Users → API Keys) → Add. A key for a user with read-only admin access is enough.
 3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
-   - `image`: your published image, e.g. `ghcr.io/<github-user>/truenas-client-monitor:latest`
    - `TRUENAS_API_KEY`: the key from step 2
    - `DASHBOARD_PASSWORD`: the password for the dashboard (username `admin` by default)
 4. Open `http://<your-nas-ip>:8095`.

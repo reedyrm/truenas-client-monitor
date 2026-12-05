@@ -1,8 +1,8 @@
 # Paste into TrueNAS: Apps > Discover Apps > (three dots) Install via YAML.
-# Edit the image name and the values marked CHANGE ME before installing.
+# Edit the values marked CHANGE ME before installing.
 services:
   truenas-client-monitor:
-    image: ghcr.io/CHANGE-ME/truenas-client-monitor:latest
+    image: ghcr.io/reedyrm/truenas-client-monitor:latest
     restart: unless-stopped
     # Host networking is required: the collector must see the NAS's own connections.
     network_mode: host
