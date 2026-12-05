@@ -14,8 +14,11 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 - **Per-client totals:** data pulled from the NAS and sent to it, for the last hour, 24 hours, 7 days or 30 days, kept in a local SQLite database.
 - **Purpose:** traffic is labelled with your installed apps' published ports (read from the TrueNAS API) and well-known services (SMB, NFS, iSCSI, SSH, rsync, the web UI and others).
 - **Share and session context from the TrueNAS API:** SMB share, dataset path and user; NFS exports; iSCSI targets.
+- **Per-dataset data:** how much was read from and written to each ZFS dataset, with an estimate of which clients it came from.
 - **Outbound view:** what the NAS itself connects to, such as cloud sync, updates and replication.
 - **Device names:** from reverse DNS, MAC addresses from the neighbour table, and names you set in the UI.
+- **Device maker, company and country:** the maker behind each MAC address (for example "Raspberry Pi Foundation"), and the company and country behind public IP addresses (for example "Google LLC · United States"). See [Where maker, company and country come from](#where-maker-company-and-country-come-from).
+- **Diagnostics page:** checks every data source on your NAS and says how to fix what isn't working.
 - Light and dark themes, and keyboard-accessible charts with a table view.
 
 ## How it works
@@ -24,9 +27,13 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 |---|---|---|
 | Kernel connection tracking (`conntrack`) | Bytes per client for every protocol, including traffic to apps | `net.netfilter.nf_conntrack_acct = 1` |
 | `ss` socket counters (automatic fallback) | Bytes per client for TCP connections to the NAS itself | nothing |
-| TrueNAS API (`smb.status`, `nfs.get_nfs*_clients`, `iscsi.global.sessions`, `app.query`, `sharing.smb.query`) | Shares, users, exports, targets, app ports | a read-only API key |
+| TrueNAS API (`smb.status`, `nfs.get_nfs*_clients`, `iscsi.global.sessions`, `app.query`, `sharing.smb.query`, `sharing.nfs.query`) | Shares, users, exports, targets, app ports | a read-only API key |
+| ZFS kstats (`/proc/spl/kstat/zfs/<pool>/objset-*`) | Bytes read and written per dataset | nothing (visible to containers on TrueNAS SCALE) |
+| IEEE registry and DB-IP Lite (downloaded monthly) | Device maker, company and country | internet access from the NAS, or `LOOKUPS=false` |
 
 The collector polls every 10 seconds and stores per-minute totals. It does not capture packets and never reads file contents.
+
+**How dataset data is linked to clients.** ZFS counts bytes per dataset but not who asked for them. Every poll, the app splits each dataset's reads among the clients that had an SMB or NFS session open on it, in proportion to the data each pulled over SMB/NFS in those 10 seconds. Writes are split by the data each sent. A client is never credited with more than it moved over the network. What's left (apps such as Plex reading media, local jobs, replication) shows as "Apps, local jobs or unknown". These are estimates: they're accurate when one client uses a share at a time, and approximate when several do.
 
 ## Install on TrueNAS
 
@@ -48,9 +55,41 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
 3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
    - `TRUENAS_API_KEY`: the key from step 2
    - `DASHBOARD_PASSWORD`: the password for the dashboard (username `admin` by default)
-4. Open `http://<your-nas-ip>:8095`.
+
+   Two settings make outside connections, and both are on (`"true"`) by default:
+   - `LOOKUPS`: downloads the free device-maker and IP-location databases once a month, for the maker, company and country columns. The lookups themselves happen on the NAS.
+   - `REVERSE_DNS`: looks up device and host names through the NAS's DNS servers.
+
+   To keep everything on your network, set both to `"false"`. The app then makes no outside requests at all; see [Privacy](#privacy-your-data-stays-on-the-nas) for what each one sends and what you give up.
+4. Open `http://<your-nas-ip>:8095`, then open **Diagnostics** (top right) to check that everything works.
 
 The container uses **host networking** and the **NET_ADMIN** capability. It needs both to see the NAS's own connections and to read the kernel's connection table. Data is kept in the `monitor-data` volume. To keep it on a dataset instead, replace that volume with a host path such as `/mnt/<pool>/apps/client-monitor:/data`.
+
+## Troubleshooting
+
+Open **Diagnostics** from the dashboard (or `http://<your-nas-ip>:8095/diagnostics`). It checks each data source and shows what's wrong and how to fix it:
+
+- connection accounting, the command-line tools, the traffic collector and the NAS's own addresses
+- the TrueNAS API connection, and each API method the app uses, with a sample of what it returned (secret-looking fields are hidden)
+- the ZFS dataset counters
+- the maker, company and country databases
+- the database, and recent warnings and errors
+
+To report a problem, select **Copy report for an issue** and paste it into a [GitHub issue](https://github.com/reedyrm/truenas-client-monitor/issues). The copied report replaces IP and MAC addresses, user names and the NAS name with placeholders. Read it before you post it.
+
+## Where maker, company and country come from
+
+All three come from free databases that the app downloads into its data volume and refreshes every month. **Lookups happen on the NAS: no device or IP address is ever sent to an outside service.** The only outside connections are the monthly downloads, which reveal your NAS's public IP to the two download sites, as any download does.
+
+| Shows | Source | Notes |
+|---|---|---|
+| Device maker | [IEEE MAC address registry](https://standards.ieee.org/products-programs/regauth/) (public) | The first half of a MAC address identifies the company that made the network chip. Phones and laptops often use a **private (randomized) MAC address** on Wi-Fi, which hides the maker; the app labels those as such. Only devices on the same network as the NAS have a MAC address it can see. |
+| Company | [DB-IP Lite](https://db-ip.com/db/lite.php) ASN database, CC BY 4.0 | The organization that owns the IP range, such as a cloud provider, ISP or CDN. For cloud-hosted services this is often the host (for example "Amazon.com, Inc.") rather than the brand you use. |
+| Country | [DB-IP Lite](https://db-ip.com/db/lite.php) country database, CC BY 4.0 | Where the IP range is registered or routed, accurate to the country level in most cases. VPNs and CDNs report their own locations. |
+
+Local addresses (192.168.x.x, 10.x.x.x and so on) have no company or country, so the dashboard shows the device maker for them instead.
+
+To turn the downloads off, set `LOOKUPS=false`. You can still copy the files into the `reference` folder of the data volume yourself: `oui-MA-L.csv`, `oui-MA-M.csv` and `oui-MA-S.csv` from the IEEE, and `dbip-country.mmdb` and `dbip-asn.mmdb` (unzipped) from DB-IP.
 
 ## App icon (optional)
 
@@ -113,7 +152,48 @@ To revoke access later, delete the API key, or disable the user.
 | `POLL_INTERVAL` | `10` | Seconds between traffic samples |
 | `CONTEXT_INTERVAL` | `30` | Seconds between TrueNAS API refreshes |
 | `RETENTION_DAYS` | `30` | History kept |
+| `LOOKUPS` | `true` | Download the device-maker and IP-location databases monthly |
+| `REVERSE_DNS` | `true` | Look up device and host names through the NAS's DNS servers. `false` turns these lookups off; name devices in the dashboard instead |
+| `ZFS_KSTAT_DIR` | `/proc/spl/kstat/zfs` | Where the ZFS dataset counters are read from |
 | `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
+
+## Privacy: your data stays on the NAS
+
+Everything the app collects is processed and stored inside the container, in its `monitor-data` volume on your NAS. There's no cloud service, account, telemetry, analytics or "phone home". The app never uploads traffic records, device names, share names, user names or any other data it collects.
+
+**What it reads, all on the NAS itself:**
+- the kernel's connection table and socket counters (byte counts per connection, never packet contents)
+- the TrueNAS API, to read sessions, shares and app ports. With the default `TRUENAS_URL` (`wss://127.0.0.1/api/current`) this connection never leaves the NAS. If you point `TRUENAS_URL` at another address, the app's API key and API replies travel to it.
+- ZFS dataset counters, the neighbour (ARP) table and the NAS's own network addresses
+
+**What the dashboard sends:** pages and data go only to the browsers that open the dashboard, behind `DASHBOARD_PASSWORD` if you set one. The page loads no outside scripts, fonts or images.
+
+**The only network requests the app makes itself:**
+
+| Request | Goes to | What it reveals | How to turn it off |
+|---|---|---|---|
+| Monthly download of the maker list and the IP-location databases | `standards-oui.ieee.org` and `download.db-ip.com` | Your NAS's public IP, and that it runs this app (the request names the app's GitHub page as its user agent). Nothing the app collected is sent: the request is a plain file download. | `LOOKUPS=false` |
+| Reverse DNS (turns IP addresses into names) for every address seen, once a day each | The DNS servers set in TrueNAS (Network → Global Configuration). The container uses the NAS's own DNS settings. | The IP addresses being looked up. Whether these leave your network depends on your DNS setup (see below). | `REVERSE_DNS=false` |
+
+**Where reverse DNS lookups end up:**
+- **Remote hosts** (the outbound view, and any client connecting from the internet): the lookup goes to the internet unless your DNS server has the answer cached. It reaches your DNS provider and the network that owns the address. This is the same lookup any tool showing host names makes.
+- **Devices on your network with private IPv4 addresses** (192.168.x.x, 10.x.x.x, 172.16–31.x.x): if TrueNAS uses your router for DNS, most routers answer these locally and don't forward them. If TrueNAS uses a public DNS server directly (for example 1.1.1.1 or 8.8.8.8), these lookups go to that provider, which can't answer them but does receive them.
+- **Devices on your network with public IPv6 addresses:** these addresses belong to your ISP's range, so the lookup is normally forwarded to the internet like a remote host's.
+
+Both are on by default, because names, makers and countries make the dashboard far easier to read.
+
+**To keep everything on your network,** set both to `false`:
+
+```yaml
+      LOOKUPS: "false"
+      REVERSE_DNS: "false"
+```
+
+The app then makes no outside requests at all: no downloads and no DNS lookups. Devices show by IP and MAC address until you name them in the dashboard. Maker, company and country stay blank unless you copy the database files in yourself (see [Where maker, company and country come from](#where-maker-company-and-country-come-from)). The Diagnostics page shows both settings as "Off".
+
+With only `LOOKUPS=false`, nothing the app collected leaves your network except reverse DNS lookups, which are IP addresses only.
+
+You can check this yourself: the code is short and open, and the [Diagnostics](#troubleshooting) page lists every data source the app uses.
 
 ## Security
 
@@ -132,7 +212,8 @@ To revoke access later, delete the API key, or disable the user.
 ## Limitations
 
 - Bytes are counted per connection, so a client behind NAT or a VPN shows up as its gateway's address.
-- Share context comes from live sessions sampled every 30 seconds. A device is linked to the shares it had open, but bytes are not split per share.
+- Share context comes from live sessions sampled every 30 seconds. Per-dataset bytes are exact, but which client caused them is an estimate (see [How it works](#how-it-works)). iSCSI traffic isn't linked to datasets.
+- Dataset counters count reads served from cache too, so a dataset can show more reads than the disks did. Scrubs and resilvers aren't counted.
 - Services on non-standard ports appear as `TCP <port>` unless they belong to an installed app.
 - In `ss` fallback mode, traffic to apps running in bridge-networked containers is not visible.
 
@@ -150,3 +231,5 @@ Pushing to `main` (or a `v*` tag) on GitHub runs the tests and publishes a multi
 ## License
 
 [MIT](LICENSE). Use, modify, fork and share it freely. It comes as is, with no warranty, and the author is not liable for anything that results from using it.
+
+The app downloads, but doesn't include, third-party data: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0) and the IEEE public MAC address registry.

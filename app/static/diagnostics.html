@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diagnostics · TrueNAS Client Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="viz-root">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Diagnostics</h1>
+      <span id="host" class="muted"></span>
+    </div>
+    <div class="top-right">
+      <a class="ghost" href="/">Back to dashboard</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>What works on this NAS</h2>
+          <p class="sub" id="summary">Checking…</p>
+        </div>
+        <div class="actions">
+          <button type="button" class="ghost" id="refresh">Run again</button>
+          <button type="button" class="ghost" id="copy">Copy report for an issue</button>
+          <span id="copied" class="muted" aria-live="polite"></span>
+        </div>
+      </div>
+      <div id="checks" class="checks" aria-live="polite"></div>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="sub">Secrets are never shown, only whether they're set.</p>
+      <div id="settings" class="table-wrap"></div>
+    </section>
+
+    <section class="card">
+      <h2>Recent warnings and errors</h2>
+      <p class="sub">The last 50, newest first. Cleared when the app restarts.</p>
+      <div id="log" class="table-wrap"></div>
+    </section>
+
+    <p class="muted">The copied report masks IP and MAC addresses, user names and the NAS name. Read it before you post it anywhere public.</p>
+  </main>
+
+  <script src="/static/charts.js"></script>
+  <script src="/static/diagnostics.js"></script>
+</body>
+</html>

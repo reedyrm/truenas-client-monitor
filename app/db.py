@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS context (
     last_seen INTEGER NOT NULL,
     PRIMARY KEY (peer_ip, kind, detail, user)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dataset_io (
+    ts INTEGER NOT NULL,
+    dataset TEXT NOT NULL,
+    peer_ip TEXT NOT NULL,
+    nread INTEGER NOT NULL DEFAULT 0,
+    nwritten INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (ts, dataset, peer_ip)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS dataset_io_peer_ts ON dataset_io(peer_ip, ts);
 """
 
 BUCKETS = ((2, 60), (36, 900), (24 * 8, 7200), (10**9, 21600))
@@ -71,6 +80,17 @@ def add_traffic(rows):
                    to_peer = to_peer + excluded.to_peer,
                    from_peer = from_peer + excluded.from_peer,
                    service = excluded.service""",
+            rows,
+        )
+
+
+def add_dataset_io(rows):
+    """rows: iterable of (minute_ts, dataset, peer_ip, nread, nwritten). peer_ip '' means not attributed."""
+    with connect() as conn:
+        conn.executemany(
+            """INSERT INTO dataset_io (ts, dataset, peer_ip, nread, nwritten) VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT (ts, dataset, peer_ip) DO UPDATE SET
+                   nread = nread + excluded.nread, nwritten = nwritten + excluded.nwritten""",
             rows,
         )
 
@@ -128,6 +148,7 @@ def prune(retention_days):
     cutoff = int(time.time()) - retention_days * 86400
     with connect() as conn:
         conn.execute("DELETE FROM traffic WHERE ts < ?", (cutoff,))
+        conn.execute("DELETE FROM dataset_io WHERE ts < ?", (cutoff,))
         conn.execute("DELETE FROM context WHERE last_seen < ?", (cutoff,))
         conn.execute("DELETE FROM peers WHERE last_seen < ? AND alias IS NULL", (cutoff,))
 
@@ -265,3 +286,77 @@ def timeseries(hours, direction, peer=None, top=5):
     if any(other):
         series.append({"key": "__other__", "label": "Everyone else", "values": other})
     return {"bucket_seconds": size, "buckets": buckets, "series": series}
+
+
+def datasets(hours, top_clients=4):
+    """Per-dataset totals with the clients estimated to have caused them."""
+    since = _since(hours)
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT dataset, SUM(nread) AS nread, SUM(nwritten) AS nwritten FROM dataset_io
+               WHERE ts >= ? GROUP BY dataset HAVING SUM(nread + nwritten) > 0
+               ORDER BY SUM(nread + nwritten) DESC""",
+            (since,),
+        ).fetchall()
+        clients = conn.execute(
+            """SELECT d.dataset, d.peer_ip, SUM(d.nread) AS nread, SUM(d.nwritten) AS nwritten,
+                      p.alias, p.hostname
+               FROM dataset_io d LEFT JOIN peers p ON p.ip = d.peer_ip
+               WHERE d.ts >= ? GROUP BY d.dataset, d.peer_ip ORDER BY SUM(d.nread + d.nwritten) DESC""",
+            (since,),
+        ).fetchall()
+    by_dataset = defaultdict(list)
+    for c in clients:
+        by_dataset[c["dataset"]].append({
+            "ip": c["peer_ip"] or None,
+            "label": (c["alias"] or c["hostname"] or c["peer_ip"]) if c["peer_ip"] else "Apps, local jobs or unknown",
+            "nread": c["nread"],
+            "nwritten": c["nwritten"],
+        })
+    result = []
+    for r in rows:
+        item = dict(r)
+        attributed = [c for c in by_dataset[r["dataset"]] if c["ip"]]
+        item["clients"] = attributed[:top_clients]
+        item["unattributed"] = next(({"nread": c["nread"], "nwritten": c["nwritten"]}
+                                     for c in by_dataset[r["dataset"]] if not c["ip"]), {"nread": 0, "nwritten": 0})
+        result.append(item)
+    return result
+
+
+def peer_datasets(hours, peer):
+    with connect() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT dataset, SUM(nread) AS nread, SUM(nwritten) AS nwritten FROM dataset_io
+               WHERE peer_ip = ? AND ts >= ? GROUP BY dataset ORDER BY SUM(nread + nwritten) DESC""",
+            (peer, _since(hours)),
+        ).fetchall()]
+
+
+STATS_QUERIES = {
+    "traffic": "SELECT COUNT(*) AS n, MIN(ts) AS oldest, MAX(ts) AS newest FROM traffic",
+    "dataset_io": "SELECT COUNT(*) AS n, MIN(ts) AS oldest, MAX(ts) AS newest FROM dataset_io",
+    "peers": "SELECT COUNT(*) AS n, MIN(last_seen) AS oldest, MAX(last_seen) AS newest FROM peers",
+    "context": "SELECT COUNT(*) AS n, MIN(last_seen) AS oldest, MAX(last_seen) AS newest FROM context",
+}
+
+
+def stats():
+    """Row counts, time span and file size, for the Diagnostics page."""
+    result = {"path": config.DB_PATH, "size_bytes": None, "tables": {}}
+    try:
+        result["size_bytes"] = sum(
+            os.path.getsize(config.DB_PATH + suffix)
+            for suffix in ("", "-wal", "-shm") if os.path.exists(config.DB_PATH + suffix)
+        )
+    except OSError:
+        pass
+    with connect() as conn:
+        for table, sql in STATS_QUERIES.items():
+            result["tables"][table] = dict(conn.execute(sql).fetchone())
+    return result
+
+
+def known_users():
+    with connect() as conn:
+        return [r[0] for r in conn.execute("SELECT DISTINCT user FROM context WHERE user != ''").fetchall()]

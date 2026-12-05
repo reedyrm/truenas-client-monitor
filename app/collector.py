@@ -8,7 +8,8 @@ import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-from . import config, db, flows, services, truenas
+from . import config, db, flows, services, truenas, zfs
+from .lookups import lookups
 
 log = logging.getLogger("collector")
 
@@ -28,6 +29,13 @@ class State:
         self.api_last_ok = None
         self.hostname = socket.gethostname()
         self.app_ports = {}
+        self.sessions = []
+        self.nfs_exports = []
+        self.client = None
+        self.nets = None
+        self.flows_seen = 0
+        self.neighbors = 0
+        self.zfs = {"available": None, "datasets": 0, "pools": [], "error": None}
 
     def snapshot(self):
         with self.lock:
@@ -41,7 +49,9 @@ class State:
                 "api_last_ok": self.api_last_ok,
                 "hostname": self.hostname,
                 "apps_mapped": len(self.app_ports),
+                "zfs_available": self.zfs["available"],
                 "demo": config.DEMO,
+                "reverse_dns": config.REVERSE_DNS,
             }
 
 
@@ -118,14 +128,45 @@ def aggregate(deltas, app_ports, now):
     ]
 
 
+def read_zfs():
+    """Current per-dataset counters, or {} when the kstats aren't visible."""
+    root = config.ZFS_KSTAT_DIR
+    if not os.path.isdir(root):
+        with state.lock:
+            state.zfs = {"available": False, "datasets": 0, "pools": [],
+                         "error": f"{root} not found (not a ZFS host, or hidden from the container)"}
+        return {}
+    counters = zfs.read_kstats(root)
+    with state.lock:
+        state.zfs = {"available": bool(counters), "datasets": len(counters),
+                     "pools": sorted({name.split("/", 1)[0] for name in counters}),
+                     "error": None if counters else f"no objset-* files under {root}"}
+    return counters
+
+
+def dataset_rows(zfs_tracker, deltas, now):
+    counters = read_zfs()
+    ds_deltas = zfs_tracker.update(counters)
+    if not ds_deltas:
+        return []
+    with state.lock:
+        sessions, exports = list(state.sessions), list(state.nfs_exports)
+    by_dataset = zfs.session_map(sessions, exports, counters.keys())
+    minute = now // 60 * 60
+    return [(minute, *row) for row in zfs.attribute(ds_deltas, by_dataset, zfs.file_service_bytes(deltas))]
+
+
 def traffic_loop():
     trackers = {}
+    zfs_tracker = zfs.CounterDeltas()
     nets, nets_at = None, 0
     while True:
         started = time.time()
         try:
             if not nets or started - nets_at > 300:
                 nets, nets_at = read_host_networks(), started
+                with state.lock:
+                    state.nets = nets
             mode, current = collect_flows(nets)
             tracker = trackers.setdefault(mode, flows.DeltaTracker())
             deltas = tracker.update(current)
@@ -135,11 +176,21 @@ def traffic_loop():
             rows = aggregate(deltas, app_ports, now)
             if rows:
                 db.add_traffic(rows)
+            try:
+                io_rows = dataset_rows(zfs_tracker, deltas, now)
+                if io_rows:
+                    db.add_dataset_io(io_rows)
+            except Exception as exc:
+                log.warning("ZFS dataset counters failed: %s", exc)
+                with state.lock:
+                    state.zfs["error"] = str(exc)
             neighbors = read_neighbors()
             db.touch_peers({ip: neighbors.get(ip) for ip in {r[1] for r in rows}}, now)
             with state.lock:
                 state.last_poll = now
                 state.last_error = None
+                state.flows_seen = len(current)
+                state.neighbors = len(neighbors)
         except Exception as exc:
             log.exception("poll failed")
             with state.lock:
@@ -152,16 +203,20 @@ def context_loop():
         log.warning("TRUENAS_API_KEY not set: share, user and app labels are disabled")
         return
     client = truenas.Client(config.TRUENAS_URL, config.TRUENAS_API_KEY, config.TRUENAS_VERIFY_TLS)
+    with state.lock:
+        state.client = client
     while True:
         try:
-            entries, app_ports, hostname = truenas.fetch_context(client)
+            ctx = truenas.fetch_context(client)
             now = int(time.time())
-            if entries:
-                db.add_context(entries, now)
+            if ctx.entries:
+                db.add_context(ctx.entries, now)
             with state.lock:
-                state.app_ports = app_ports
-                if hostname:
-                    state.hostname = hostname
+                state.app_ports = ctx.app_ports
+                state.sessions = ctx.sessions
+                state.nfs_exports = ctx.nfs_exports
+                if ctx.hostname:
+                    state.hostname = ctx.hostname
                 state.api_status = "connected"
                 state.api_error = None
                 state.api_last_ok = now
@@ -208,9 +263,16 @@ def start():
         from . import demo
 
         demo.seed()
+        demo.install_lookups(lookups)
         state.hostname = "truenas-demo"
         loops.append(demo.live_loop)
     else:
-        loops += [traffic_loop, context_loop, resolver_loop]
+        loops += [traffic_loop, context_loop]
+        if config.REVERSE_DNS:
+            loops.append(resolver_loop)
+        if config.LOOKUPS:
+            loops.append(lookups.update_loop)
+        else:
+            lookups.load()
     for loop in loops:
         threading.Thread(target=loop, name=loop.__name__, daemon=True).start()

@@ -237,7 +237,7 @@ function barChart(container, rows, opts = {}) {
     data.push({
       label: "Everything else",
       value: rest.reduce((a, r) => a + r.value, 0),
-      breakdown: [["Services", `${rest.length}`]],
+      breakdown: [[opts.restNoun || "Services", `${rest.length}`]],
     });
   }
 

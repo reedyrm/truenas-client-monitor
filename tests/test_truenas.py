@@ -56,3 +56,16 @@ def test_parse_app_ports_and_labels():
     assert services.label("inbound", "tcp", 50123, ports) == "Other (high ports)"
     assert services.label("outbound", "tcp", 443, ports).startswith("HTTPS")
     assert services.label("inbound", "tcp", 9999, ports) == "TCP 9999"
+
+
+def test_entry_paths_context_and_sample():
+    assert truenas.entry_path("smb", "media (/mnt/tank/media)") == "/mnt/tank/media"
+    assert truenas.entry_path("smb", "(connected, no share open)") is None
+    assert truenas.entry_path("nfs", "NFSv3 /mnt/tank/backups") == "/mnt/tank/backups"
+    assert truenas.entry_path("nfs", "NFSv4") is None
+    ctx = truenas.Context(entries=[("1.2.3.4", "smb", "a (/mnt/p/a)", "u"), ("1.2.3.5", "iscsi", "t", "")])
+    assert ctx.sessions == [("1.2.3.4", "smb", "/mnt/p/a")]
+    assert truenas.parse_nfs_exports([{"path": "/mnt/p/x", "enabled": True}, {"paths": ["/mnt/p/y"]},
+                                      {"path": "/mnt/p/z", "enabled": False}]) == ["/mnt/p/x", "/mnt/p/y"]
+    s = truenas.sample([{"name": "x", "api_key": "secret", "nested": {"password": "p"}, "long": "y" * 500}])
+    assert s["api_key"] == "(hidden)" and s["nested"]["password"] == "(hidden)" and len(s["long"]) < 210
