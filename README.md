@@ -61,6 +61,20 @@ The container uses **host networking** and the **NET_ADMIN** capability. It need
 | `RETENTION_DAYS` | `30` | History kept |
 | `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
 
+## Security
+
+**Connection accounting (`nf_conntrack_acct`) has almost no security impact:**
+- Only root or processes with `NET_ADMIN` on the NAS can read the counters. Those can already see every connection's addresses and ports.
+- It opens no ports, loads no new code and changes no firewall rules.
+- The connection-tracking table keeps its existing size cap, so it doesn't make floods worse.
+- Only byte and packet counts are kept, in memory. Data contents are never recorded.
+
+**What deserves attention is the app itself:**
+- **Host networking and `NET_ADMIN`:** the container can see, and in principle change, the NAS's network settings. The app only reads. Pin a version tag (for example `:1.0.0`) instead of `:latest` so updates are a deliberate choice.
+- **The TrueNAS API key:** create it for a user with **read-only admin** access, not full admin. The app only calls read methods.
+- **The dashboard reveals usage patterns:** which devices and users touch which shares, and when. Set `DASHBOARD_PASSWORD`, and keep port 8095 on your LAN or VPN. Never forward it to the internet.
+- **No built-in HTTPS:** the dashboard password is sent with basic auth over plain HTTP. If that matters on your network, put it behind a reverse proxy with TLS.
+
 ## Limitations
 
 - Bytes are counted per connection, so a client behind NAT or a VPN shows up as its gateway's address.
