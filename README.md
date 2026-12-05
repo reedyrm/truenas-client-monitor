@@ -1,0 +1,74 @@
+# TrueNAS Client Monitor
+
+A small dashboard app for TrueNAS SCALE (24.10 and later) that shows **which devices use your NAS, how much data each one pulls and sends, and what for**. "What for" means the SMB share and user, NFS export, iSCSI target, installed app (Plex, Jellyfin and so on) or service.
+
+It runs as a single container installed with **Apps → Discover Apps → Install via YAML**. Nothing in it is specific to one NAS.
+
+## What you get
+
+- **Per-client totals:** data pulled from the NAS and sent to it, for the last hour, 24 hours, 7 days or 30 days, kept in a local SQLite database.
+- **Purpose:** traffic is labelled with your installed apps' published ports (read from the TrueNAS API) and well-known services (SMB, NFS, iSCSI, SSH, rsync, the web UI and others).
+- **Share and session context from the TrueNAS API:** SMB share, dataset path and user; NFS exports; iSCSI targets.
+- **Outbound view:** what the NAS itself connects to, such as cloud sync, updates and replication.
+- **Device names:** from reverse DNS, MAC addresses from the neighbour table, and names you set in the UI.
+- Light and dark themes, and keyboard-accessible charts with a table view.
+
+## How it works
+
+| Source | Gives | Needs |
+|---|---|---|
+| Kernel connection tracking (`conntrack`) | Bytes per client for every protocol, including traffic to apps | `net.netfilter.nf_conntrack_acct = 1` |
+| `ss` socket counters (automatic fallback) | Bytes per client for TCP connections to the NAS itself | nothing |
+| TrueNAS API (`smb.status`, `nfs.get_nfs*_clients`, `iscsi.global.sessions`, `app.query`, `sharing.smb.query`) | Shares, users, exports, targets, app ports | a read-only API key |
+
+The collector polls every 10 seconds and stores per-minute totals. It does not capture packets and never reads file contents.
+
+## Install on TrueNAS
+
+1. **Turn on connection accounting** (recommended, for full coverage). Go to System → Advanced Settings → Sysctl → Add:
+   - Variable: `net.netfilter.nf_conntrack_acct`
+   - Value: `1`
+   - Enabled: checked
+
+   Without it the app still works, but it counts only TCP traffic to the NAS itself and misses app traffic.
+2. **Create an API key.** Click the user icon (top right) → My API Keys (or Credentials → Users → API Keys) → Add. A key for a user with read-only admin access is enough.
+3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
+   - `image`: your published image, e.g. `ghcr.io/<github-user>/truenas-client-monitor:latest`
+   - `TRUENAS_API_KEY`: the key from step 2
+   - `DASHBOARD_PASSWORD`: the password for the dashboard (username `admin` by default)
+4. Open `http://<your-nas-ip>:8095`.
+
+The container uses **host networking** and the **NET_ADMIN** capability. It needs both to see the NAS's own connections and to read the kernel's connection table. Data is kept in the `monitor-data` volume. To keep it on a dataset instead, replace that volume with a host path such as `/mnt/<pool>/apps/client-monitor:/data`.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TRUENAS_URL` | `wss://127.0.0.1/api/current` | TrueNAS API. On 24.10 the app falls back to `/websocket` automatically |
+| `TRUENAS_API_KEY` | — | API key. Without it, share, user and app labels are off |
+| `TRUENAS_VERIFY_TLS` | `false` | Verify the NAS certificate (self-signed by default) |
+| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | `admin` / — | Basic auth for the dashboard. No password means no login |
+| `PORT` | `8095` | Dashboard port |
+| `COLLECTOR` | `auto` | `auto`, `conntrack` or `ss` |
+| `POLL_INTERVAL` | `10` | Seconds between traffic samples |
+| `CONTEXT_INTERVAL` | `30` | Seconds between TrueNAS API refreshes |
+| `RETENTION_DAYS` | `30` | History kept |
+| `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
+
+## Limitations
+
+- Bytes are counted per connection, so a client behind NAT or a VPN shows up as its gateway's address.
+- Share context comes from live sessions sampled every 30 seconds. A device is linked to the shares it had open, but bytes are not split per share.
+- Services on non-standard ports appear as `TCP <port>` unless they belong to an installed app.
+- In `ss` fallback mode, traffic to apps running in bridge-networked containers is not visible.
+
+## Development
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt     # Windows: .venv\Scripts\pip
+.venv/bin/pytest -q
+DEMO=true DB_PATH=./data/demo.db .venv/bin/uvicorn app.main:app --port 8095
+```
+
+Pushing to `main` (or a `v*` tag) on GitHub runs the tests and publishes a multi-arch image to `ghcr.io/<owner>/<repo>` via [`.github/workflows/image.yml`](.github/workflows/image.yml).

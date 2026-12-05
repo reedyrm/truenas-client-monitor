@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrueNAS Client Monitor</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="viz-root">
+  <header class="topbar">
+    <div class="brand">
+      <h1>TrueNAS Client Monitor</h1>
+      <span id="host" class="muted"></span>
+    </div>
+    <div id="status" class="status" aria-live="polite"></div>
+  </header>
+
+  <main>
+    <div id="banners"></div>
+
+    <div class="filters" role="toolbar" aria-label="Filters">
+      <div class="seg" id="direction" role="group" aria-label="Traffic direction">
+        <button type="button" data-value="inbound" aria-pressed="true">Clients using the NAS</button>
+        <button type="button" data-value="outbound" aria-pressed="false">NAS connecting out</button>
+      </div>
+      <div class="seg" id="range" role="group" aria-label="Time range">
+        <button type="button" data-value="1" aria-pressed="false">1 hour</button>
+        <button type="button" data-value="24" aria-pressed="true">24 hours</button>
+        <button type="button" data-value="168" aria-pressed="false">7 days</button>
+        <button type="button" data-value="720" aria-pressed="false">30 days</button>
+      </div>
+      <span class="spacer"></span>
+      <span id="updated" class="muted"></span>
+      <button type="button" id="theme" class="ghost" aria-label="Toggle light or dark theme">Theme</button>
+    </div>
+
+    <section class="tiles" id="tiles" aria-label="Totals"></section>
+
+    <section class="grid2">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 id="ts-title">Traffic by client</h2>
+            <p class="sub" id="ts-sub">Average throughput, both directions, top 5</p>
+          </div>
+          <button type="button" class="ghost" data-table-toggle="ts">Table</button>
+        </div>
+        <div id="ts-legend" class="legend"></div>
+        <div id="ts-chart" class="chart"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>What it's used for</h2>
+            <p class="sub">Total data per service or app, both directions</p>
+          </div>
+          <button type="button" class="ghost" data-table-toggle="svc">Table</button>
+        </div>
+        <div id="svc-chart" class="chart"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2 id="peers-title">Clients</h2>
+          <p class="sub" id="peers-sub">Select a row for details and to rename a device</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="peers" aria-describedby="peers-sub">
+          <thead><tr id="peers-head"></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <aside id="drawer" class="drawer viz-root" hidden aria-labelledby="drawer-title" role="dialog"></aside>
+
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

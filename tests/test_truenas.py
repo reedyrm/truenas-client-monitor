@@ -1,0 +1,58 @@
+from app import services, truenas
+
+
+def test_extract_ip():
+    assert truenas.extract_ip("192.168.1.5") == "192.168.1.5"
+    assert truenas.extract_ip("ipv4:192.168.1.5:51234") == "192.168.1.5"
+    assert truenas.extract_ip("192.168.1.5:874") == "192.168.1.5"
+    assert truenas.extract_ip("ipv6:[fe80::1%eth0]:445") == "fe80::1"
+    assert truenas.extract_ip("[::ffff:10.0.0.2]:2049") == "10.0.0.2"
+    assert truenas.extract_ip("") is None
+    assert truenas.extract_ip(None) is None
+
+
+def test_parse_smb():
+    sessions = [
+        {"session_id": "1", "remote_machine": "192.168.1.31", "username": "alex"},
+        {"session_id": "2", "hostname": "ipv4:192.168.1.90:5000", "username": "guest"},
+    ]
+    shares = [
+        {"service": "projects", "machine": "192.168.1.31", "session_id": "1"},
+        {"service": "IPC$", "machine": "192.168.1.31", "session_id": "1"},
+    ]
+    entries = truenas.parse_smb(sessions, shares, {"projects": "/mnt/tank/projects"})
+    assert ("192.168.1.31", "smb", "projects (/mnt/tank/projects)", "alex") in entries
+    assert ("192.168.1.90", "smb", "(connected, no share open)", "guest") in entries
+    assert len(entries) == 2
+
+
+def test_parse_smb_dict_shapes():
+    entries = truenas.parse_smb({"1": {"session_id": 1, "remote_machine": "10.0.0.4", "username": "u"}}, None, {})
+    assert entries == [("10.0.0.4", "smb", "(connected, no share open)", "u")]
+
+
+def test_parse_nfs_and_iscsi():
+    nfs = truenas.parse_nfs(
+        ["192.168.1.42:/mnt/tank/backups"],
+        [{"info": {"address": "192.168.1.43:874", "name": "Linux NFSv4.2 host"}}],
+    )
+    assert ("192.168.1.42", "nfs", "NFSv3 /mnt/tank/backups", "") in nfs
+    assert ("192.168.1.43", "nfs", "NFSv4", "Linux NFSv4.2 host") in nfs
+    iscsi = truenas.parse_iscsi([{"initiator": "iqn.x", "initiator_addr": "192.168.1.60", "target": "iqn.t:vm"}])
+    assert iscsi == [("192.168.1.60", "iscsi", "iqn.t:vm", "iqn.x")]
+
+
+def test_parse_app_ports_and_labels():
+    apps = [{
+        "name": "plex",
+        "active_workloads": {"used_ports": [
+            {"container_port": 32400, "protocol": "tcp", "host_ports": [{"host_port": 32400, "host_ip": "0.0.0.0"}]},
+        ]},
+    }]
+    ports = truenas.parse_app_ports(apps)
+    assert ports == {("tcp", 32400): "plex"}
+    assert services.label("inbound", "tcp", 32400, ports) == "App: plex"
+    assert services.label("inbound", "tcp", 445, ports) == "SMB file sharing"
+    assert services.label("inbound", "tcp", 50123, ports) == "Other (high ports)"
+    assert services.label("outbound", "tcp", 443, ports).startswith("HTTPS")
+    assert services.label("inbound", "tcp", 9999, ports) == "TCP 9999"

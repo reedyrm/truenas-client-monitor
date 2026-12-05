@@ -1,0 +1,97 @@
+import base64
+import logging
+import os
+import secrets
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import collector, config, db
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+Direction = Literal["inbound", "outbound"]
+Hours = Query(24, gt=0, le=24 * 90)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    db.init()
+    collector.start()
+    yield
+
+
+app = FastAPI(title="TrueNAS Client Monitor", lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if config.DASHBOARD_PASSWORD and request.url.path != "/healthz":
+        header = request.headers.get("authorization", "")
+        ok = False
+        if header.lower().startswith("basic "):
+            try:
+                user, _, password = base64.b64decode(header[6:]).decode().partition(":")
+                ok = secrets.compare_digest(user, config.DASHBOARD_USER) & secrets.compare_digest(
+                    password, config.DASHBOARD_PASSWORD
+                )
+            except Exception:
+                ok = False
+        if not ok:
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="TrueNAS Client Monitor"'})
+    return await call_next(request)
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/api/status")
+def status():
+    return collector.state.snapshot()
+
+
+@app.get("/api/summary")
+def summary(hours: float = Hours, direction: Direction = "inbound"):
+    return db.summary(hours, direction)
+
+
+@app.get("/api/peers")
+def peers(hours: float = Hours, direction: Direction = "inbound"):
+    return db.peers(hours, direction)
+
+
+@app.get("/api/services")
+def services(hours: float = Hours, direction: Direction = "inbound", peer: str | None = None):
+    return db.services(hours, direction, peer)
+
+
+@app.get("/api/timeseries")
+def timeseries(hours: float = Hours, direction: Direction = "inbound", peer: str | None = None):
+    return db.timeseries(hours, direction, peer)
+
+
+class AliasBody(BaseModel):
+    alias: str = Field("", max_length=80)
+
+
+@app.put("/api/peers/{ip}/alias")
+def set_alias(ip: str, body: AliasBody):
+    if len(ip) > 64:
+        raise HTTPException(400, "invalid ip")
+    db.set_alias(ip, body.alias.strip())
+    return {"ok": True}
