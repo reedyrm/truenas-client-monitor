@@ -150,6 +150,28 @@ To revoke access later, delete the API key, or disable the user.
 | `ZFS_KSTAT_DIR` | `/proc/spl/kstat/zfs` | Where the ZFS dataset counters are read from |
 | `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
 
+## Privacy: your data stays on the NAS
+
+Everything the app collects is processed and stored inside the container, in its `monitor-data` volume on your NAS. There's no cloud service, account, telemetry, analytics or "phone home". The app never uploads traffic records, device names, share names, user names or any other data it collects.
+
+**What it reads, all on the NAS itself:**
+- the kernel's connection table and socket counters (byte counts per connection, never packet contents)
+- the TrueNAS API at `127.0.0.1`, to read sessions, shares and app ports. That never leaves the NAS.
+- ZFS dataset counters, the neighbour (ARP) table and the NAS's own network addresses
+
+**What the dashboard sends:** pages and data go only to the browsers that open the dashboard, behind `DASHBOARD_PASSWORD` if you set one. The page loads no outside scripts, fonts or images.
+
+**The only network requests the app makes itself:**
+
+| Request | Goes to | What it reveals | How to turn it off |
+|---|---|---|---|
+| Monthly download of the maker list and the IP-location databases | `standards-oui.ieee.org` and `download.db-ip.com` | Your NAS's public IP and that it downloaded the files, as with any download. No device or IP address from your network is sent. | `LOOKUPS=false` |
+| Reverse DNS (turns IP addresses into names) | The DNS server the NAS already uses, such as your router | The IP addresses being looked up. For devices on your network this normally stays on your LAN. For remote hosts in the outbound view, your DNS server may forward the lookup to the internet, as with any reverse lookup. | Not yet configurable |
+
+With `LOOKUPS=false`, the only thing that can leave your network is reverse DNS lookups of remote hosts, and only if your DNS server forwards them upstream.
+
+You can check this yourself: the code is short and open, and the [Diagnostics](#troubleshooting) page lists every data source the app uses.
+
 ## Security
 
 **Connection accounting (`nf_conntrack_acct`) has almost no security impact:**
