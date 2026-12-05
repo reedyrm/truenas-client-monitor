@@ -51,6 +51,7 @@ class State:
                 "apps_mapped": len(self.app_ports),
                 "zfs_available": self.zfs["available"],
                 "demo": config.DEMO,
+                "reverse_dns": config.REVERSE_DNS,
             }
 
 
@@ -266,7 +267,9 @@ def start():
         state.hostname = "truenas-demo"
         loops.append(demo.live_loop)
     else:
-        loops += [traffic_loop, context_loop, resolver_loop]
+        loops += [traffic_loop, context_loop]
+        if config.REVERSE_DNS:
+            loops.append(resolver_loop)
         if config.LOOKUPS:
             loops.append(lookups.update_loop)
         else:

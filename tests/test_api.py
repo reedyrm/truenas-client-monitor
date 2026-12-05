@@ -5,6 +5,8 @@ from fastapi.testclient import TestClient
 
 from app import collector, config, db, diagnostics, main
 
+REAL_START = collector.start
+
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
@@ -50,3 +52,29 @@ def test_redaction(client):
         assert secret not in text
     assert out["checks"][0]["data"]["other"] == "<ip-1>"
     assert out["checks"][0]["data"]["time"] == "12:30:45"
+
+
+
+def test_reverse_dns_setting(client, monkeypatch):
+    monkeypatch.setattr(config, "REVERSE_DNS", False)
+    assert client.get("/api/diagnostics").json()["settings"]["REVERSE_DNS"] is False
+    assert client.get("/api/status").json()["reverse_dns"] is False
+
+    started = []
+
+    class FakeThread:
+        def __init__(self, target, **_):
+            self.target = target
+
+        def start(self):
+            started.append(self.target.__name__)
+
+    monkeypatch.setattr(collector.threading, "Thread", FakeThread)
+    monkeypatch.setattr(config, "DEMO", False)
+    monkeypatch.setattr(config, "LOOKUPS", False)
+    REAL_START()
+    assert "resolver_loop" not in started and "traffic_loop" in started
+    started.clear()
+    monkeypatch.setattr(config, "REVERSE_DNS", True)
+    REAL_START()
+    assert "resolver_loop" in started

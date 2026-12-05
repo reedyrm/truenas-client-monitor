@@ -163,6 +163,10 @@ def _lookup_checks():
             checks.append(_check(name, "off" if not config.LOOKUPS else "warn",
                                  s["error"] or ("Downloading…" if config.LOOKUPS else "Not loaded."),
                                  hint or "The NAS needs internet access to download it. It retries every 6 hours."))
+    if config.REVERSE_DNS:
+        checks.append(_check("Reverse DNS", "ok", "On: device names are looked up through the NAS's DNS servers once a day per address."))
+    else:
+        checks.append(_check("Reverse DNS", "off", "REVERSE_DNS=false: no reverse DNS lookups are made. Name devices in the dashboard instead."))
     return checks
 
 
@@ -196,6 +200,7 @@ def report():
             "RETENTION_DAYS": config.RETENTION_DAYS,
             "DASHBOARD_PASSWORD": "set" if config.DASHBOARD_PASSWORD else "not set",
             "LOOKUPS": config.LOOKUPS,
+            "REVERSE_DNS": config.REVERSE_DNS,
             "DEMO": config.DEMO,
             "kernel": os.uname().release if hasattr(os, "uname") else None,
         },

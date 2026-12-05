@@ -147,6 +147,7 @@ To revoke access later, delete the API key, or disable the user.
 | `CONTEXT_INTERVAL` | `30` | Seconds between TrueNAS API refreshes |
 | `RETENTION_DAYS` | `30` | History kept |
 | `LOOKUPS` | `true` | Download the device-maker and IP-location databases monthly |
+| `REVERSE_DNS` | `true` | Look up device and host names through the NAS's DNS servers. `false` turns these lookups off; name devices in the dashboard instead |
 | `ZFS_KSTAT_DIR` | `/proc/spl/kstat/zfs` | Where the ZFS dataset counters are read from |
 | `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
 
@@ -166,14 +167,25 @@ Everything the app collects is processed and stored inside the container, in its
 | Request | Goes to | What it reveals | How to turn it off |
 |---|---|---|---|
 | Monthly download of the maker list and the IP-location databases | `standards-oui.ieee.org` and `download.db-ip.com` | Your NAS's public IP, and that it runs this app (the request names the app's GitHub page as its user agent). Nothing the app collected is sent: the request is a plain file download. | `LOOKUPS=false` |
-| Reverse DNS (turns IP addresses into names) for every address seen, once a day each | The DNS servers set in TrueNAS (Network → Global Configuration). The container uses the NAS's own DNS settings. | The IP addresses being looked up. Whether these leave your network depends on your DNS setup (see below). | Not yet configurable |
+| Reverse DNS (turns IP addresses into names) for every address seen, once a day each | The DNS servers set in TrueNAS (Network → Global Configuration). The container uses the NAS's own DNS settings. | The IP addresses being looked up. Whether these leave your network depends on your DNS setup (see below). | `REVERSE_DNS=false` |
 
 **Where reverse DNS lookups end up:**
 - **Remote hosts** (the outbound view, and any client connecting from the internet): the lookup goes to the internet unless your DNS server has the answer cached. It reaches your DNS provider and the network that owns the address. This is the same lookup any tool showing host names makes.
 - **Devices on your network with private IPv4 addresses** (192.168.x.x, 10.x.x.x, 172.16–31.x.x): if TrueNAS uses your router for DNS, most routers answer these locally and don't forward them. If TrueNAS uses a public DNS server directly (for example 1.1.1.1 or 8.8.8.8), these lookups go to that provider, which can't answer them but does receive them.
 - **Devices on your network with public IPv6 addresses:** these addresses belong to your ISP's range, so the lookup is normally forwarded to the internet like a remote host's.
 
-So with `LOOKUPS=false`, nothing the app collected leaves your network except these reverse DNS lookups, which are IP addresses only.
+Both are on by default, because names, makers and countries make the dashboard far easier to read.
+
+**To keep everything on your network,** set both to `false`:
+
+```yaml
+      LOOKUPS: "false"
+      REVERSE_DNS: "false"
+```
+
+The app then makes no outside requests at all: no downloads and no DNS lookups. Devices show by IP and MAC address until you name them in the dashboard. Maker, company and country stay blank unless you copy the database files in yourself (see [Where maker, company and country come from](#where-maker-company-and-country-come-from)). The Diagnostics page shows both settings as "Off".
+
+With only `LOOKUPS=false`, nothing the app collected leaves your network except reverse DNS lookups, which are IP addresses only.
 
 You can check this yourself: the code is short and open, and the [Diagnostics](#troubleshooting) page lists every data source the app uses.
 

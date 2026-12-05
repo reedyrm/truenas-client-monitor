@@ -26,6 +26,7 @@ DASHBOARD_PASSWORD = _env("DASHBOARD_PASSWORD")
 
 DEMO = _bool("DEMO", "false")
 LOOKUPS = _bool("LOOKUPS", "true")
+REVERSE_DNS = _bool("REVERSE_DNS", "true")
 ZFS_KSTAT_DIR = _env("ZFS_KSTAT_DIR", "/proc/spl/kstat/zfs")
 _version, _, _commit = _env("APP_VERSION", "dev").partition("+")
 APP_VERSION = f"{_version} ({_commit[:7]})" if _commit else _version

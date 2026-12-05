@@ -340,7 +340,7 @@ async function renderDrawer(ip, focus) {
     fact("Maker", p.mac ? (p.vendor || "not in the IEEE registry") : null),
     fact("Company", p.org ? `${p.org}${p.asn ? ` (AS${p.asn})` : ""}` : null),
     fact("Country", p.country_name ? `${p.country_name} (${p.country})` : null),
-    fact("Reverse DNS", p.hostname || "none"),
+    fact("Reverse DNS", p.hostname || (ui.data.status.reverse_dns === false ? "off (REVERSE_DNS=false)" : "none")),
     fact("Last seen", p.last_seen ? Fmt.dateTime(p.last_seen) : "—"));
   const dsChart = el("div", { class: "chart" });
 
