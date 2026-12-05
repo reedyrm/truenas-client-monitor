@@ -15,9 +15,12 @@ services:
       DASHBOARD_USER: admin
       DASHBOARD_PASSWORD: "CHANGE ME"
       RETENTION_DAYS: "30"
-      # Monthly download of the free device-maker and IP-location lists. Lookups stay on the NAS.
+      # Outside connections. Both are on by default; set both to "false" and the app
+      # makes no outside requests at all. See "Privacy" in the README.
+      # LOOKUPS: monthly download of the free device-maker and IP-location lists
+      # (lookups themselves happen on the NAS).
       LOOKUPS: "true"
-      # Look up device names with the NAS's DNS servers. "false" turns these lookups off.
+      # REVERSE_DNS: look up device and host names through the NAS's DNS servers.
       REVERSE_DNS: "true"
     volumes:
       - monitor-data:/data

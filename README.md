@@ -55,6 +55,12 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
 3. **Install the app.** Go to Apps → Discover Apps → ⋮ → Install via YAML, then paste [`compose.yaml`](compose.yaml) and set:
    - `TRUENAS_API_KEY`: the key from step 2
    - `DASHBOARD_PASSWORD`: the password for the dashboard (username `admin` by default)
+
+   Two settings make outside connections, and both are on (`"true"`) by default:
+   - `LOOKUPS`: downloads the free device-maker and IP-location databases once a month, for the maker, company and country columns. The lookups themselves happen on the NAS.
+   - `REVERSE_DNS`: looks up device and host names through the NAS's DNS servers.
+
+   To keep everything on your network, set both to `"false"`. The app then makes no outside requests at all; see [Privacy](#privacy-your-data-stays-on-the-nas) for what each one sends and what you give up.
 4. Open `http://<your-nas-ip>:8095`, then open **Diagnostics** (top right) to check that everything works.
 
 The container uses **host networking** and the **NET_ADMIN** capability. It needs both to see the NAS's own connections and to read the kernel's connection table. Data is kept in the `monitor-data` volume. To keep it on a dataset instead, replace that volume with a host path such as `/mnt/<pool>/apps/client-monitor:/data`.
