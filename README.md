@@ -28,6 +28,9 @@ The collector polls every 10 seconds and stores per-minute totals. It does not c
 1. **Turn on connection accounting** (recommended, for full coverage). Go to System → Advanced Settings → Sysctl → Add:
    - Variable: `net.netfilter.nf_conntrack_acct`
    - Value: `1`
+   - Description: any label you'll recognize later, for example:
+     - `Enable per-connection byte/packet counters for TrueNAS Client Monitor`
+     - `Per-connection traffic counters for TrueNAS Client Monitor (set 0 or delete to disable)`
    - Enabled: checked
 
    Without it the app still works, but it counts only TCP traffic to the NAS itself and misses app traffic.
