@@ -20,3 +20,13 @@ services:
 
 volumes:
   monitor-data:
+
+# Adds the "Web UI" button in TrueNAS's Application Info panel. TrueNAS only reads
+# this when the app is first installed, and swaps 0.0.0.0 for the NAS address you
+# browse from. Keep the port in step with PORT above.
+x-portals:
+  - name: Web UI
+    scheme: http
+    host: 0.0.0.0
+    port: 8095
+    path: /
