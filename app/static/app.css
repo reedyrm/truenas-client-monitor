@@ -212,3 +212,5 @@ pre.raw { background: var(--wash); padding: 10px; border-radius: 8px; overflow: 
   .check .detail, .check .hint, .check details { grid-column: 2; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.who .name .chip.internet { margin-left: 8px; font-weight: 500; font-size: 11px; vertical-align: 1px; border-color: var(--status-warning); }

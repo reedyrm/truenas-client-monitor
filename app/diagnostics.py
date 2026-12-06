@@ -9,7 +9,7 @@ import re
 import shutil
 import time
 
-from . import collector, config, db
+from . import collector, config, db, exposure
 from .lookups import lookups
 
 API_METHODS = [
@@ -170,6 +170,22 @@ def _lookup_checks():
     return checks
 
 
+def _exposure_check():
+    try:
+        data = exposure.report(24)
+    except Exception as exc:
+        return _check("Clients from the internet", "warn", f"Couldn't check: {exc}")
+    n = data["internet_clients"]
+    if not n:
+        return _check("Clients from the internet", "ok", "No clients connected from the internet in the last 24 hours.")
+    reached = ", ".join(s["service"] for s in data["services"][:5])
+    return _check("Clients from the internet", "warn",
+                  f"{n} client{'s' if n != 1 else ''} connected from the internet in the last 24 hours, reaching: {reached}.",
+                  "Expected if you forward ports to the NAS (for example for Plex). If not, check your router's "
+                  "port forwarding and UPnP settings.",
+                  {"services": data["services"]})
+
+
 def _db_check():
     try:
         stats = db.stats()
@@ -185,7 +201,7 @@ def report():
     if config.DEMO:
         checks = [_check("Demo mode", "warn", "DEMO=true: all data is simulated and no checks run against the NAS.")]
     else:
-        checks = _collector_checks(snap) + _api_checks(snap) + [_zfs_check()] + _lookup_checks() + [_db_check()]
+        checks = _collector_checks(snap) + _api_checks(snap) + [_zfs_check()] + _lookup_checks() + [_exposure_check(), _db_check()]
     return {
         "generated_at": int(time.time()),
         "version": config.APP_VERSION,

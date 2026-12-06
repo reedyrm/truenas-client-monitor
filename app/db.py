@@ -324,6 +324,19 @@ def datasets(hours, top_clients=4):
     return result
 
 
+def inbound_peer_services(hours):
+    """Inbound totals per client and service, with the client's MAC, for spotting internet clients."""
+    with connect() as conn:
+        return [dict(r) for r in conn.execute(
+            """SELECT t.peer_ip, t.service, t.proto, t.port, SUM(t.to_peer) AS to_peer,
+                      SUM(t.from_peer) AS from_peer, MAX(t.ts) AS last_ts, p.mac, p.alias, p.hostname
+               FROM traffic t LEFT JOIN peers p ON p.ip = t.peer_ip
+               WHERE t.direction = 'inbound' AND t.ts >= ?
+               GROUP BY t.peer_ip, t.service, t.proto, t.port""",
+            (_since(hours),),
+        ).fetchall()]
+
+
 def peer_datasets(hours, peer):
     with connect() as conn:
         return [dict(r) for r in conn.execute(

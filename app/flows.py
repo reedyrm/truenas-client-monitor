@@ -2,7 +2,7 @@
 
 import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 INTERNAL_IFACE = re.compile(r"^(docker|br-|veth|cni|flannel|kube|vnet|virbr|lxc|incus|tun|wg)")
 
@@ -22,6 +22,15 @@ class Flow:
 class HostNetworks:
     local_ips: frozenset
     internal_nets: tuple
+    connected_nets: tuple = field(default=())  # subnets on the NAS's own (non-container) interfaces
+
+    def is_connected(self, ip):
+        """True if ip is on a network the NAS is directly attached to."""
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(addr.version == net.version and addr in net for net in self.connected_nets)
 
     def is_ignored_peer(self, ip):
         try:
@@ -37,7 +46,7 @@ class HostNetworks:
 
 def parse_ip_addr_json(data):
     """Parses `ip -j addr show` output into the host's own addresses and container networks."""
-    local, internal = set(), []
+    local, internal, connected = set(), [], []
     for iface in data:
         name = iface.get("ifname", "")
         for info in iface.get("addr_info", []):
@@ -45,9 +54,15 @@ def parse_ip_addr_json(data):
             if not ip:
                 continue
             local.add(ip)
+            try:
+                net = ipaddress.ip_network(f"{ip}/{info.get('prefixlen', 128 if ':' in ip else 32)}", strict=False)
+            except ValueError:
+                continue
             if INTERNAL_IFACE.match(name):
-                internal.append(ipaddress.ip_network(f"{ip}/{info.get('prefixlen', 32)}", strict=False))
-    return HostNetworks(frozenset(local), tuple(internal))
+                internal.append(net)
+            elif not (net.network_address.is_loopback or net.network_address.is_link_local):
+                connected.append(net)
+    return HostNetworks(frozenset(local), tuple(internal), tuple(connected))
 
 
 def normalize_ip(value):

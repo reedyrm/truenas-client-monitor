@@ -18,6 +18,7 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 - **Outbound view:** what the NAS itself connects to, such as cloud sync, updates and replication.
 - **Device names:** from reverse DNS, MAC addresses from the neighbour table, and names you set in the UI.
 - **Device maker, company and country:** the maker behind each MAC address (for example "Raspberry Pi Foundation"), and the company and country behind public IP addresses (for example "Google LLC · United States"). See [Where maker, company and country come from](#where-maker-company-and-country-come-from).
+- **Clients from the internet:** clients connecting from outside your network get an **Internet** tag, and an **Exposed to the internet** card lists the services they reach and where they connect from. See [Clients from the internet](#clients-from-the-internet).
 - **Diagnostics page:** checks every data source on your NAS and says how to fix what isn't working.
 - Light and dark themes, and keyboard-accessible charts with a table view.
 
@@ -208,6 +209,20 @@ You can check this yourself: the code is short and open, and the [Diagnostics](#
 - **The TrueNAS API key:** create it for a user with **read-only admin** access, not full admin. The app only calls read methods.
 - **The dashboard reveals usage patterns:** which devices and users touch which shares, and when. Set `DASHBOARD_PASSWORD`, and keep port 8095 on your LAN or VPN. Never forward it to the internet.
 - **No built-in HTTPS:** the dashboard password is sent with basic auth over plain HTTP. If that matters on your network, put it behind a reverse proxy with TLS.
+
+## Clients from the internet
+
+Most clients sit on your own network. A client that connects from the internet usually means a port is forwarded to the NAS, on purpose (for example for Plex) or not (for example through UPnP). The dashboard tags such clients **Internet**. When there are any in the selected range, it shows an **Exposed to the internet** card listing each service they reached, how many clients used it, how much data it moved, and the countries and companies they connected from. Diagnostics shows the same for the last 24 hours.
+
+A client counts as "from the internet" when all three are true:
+- its address is public, so not a private (192.168.x.x, 10.x.x.x and so on), CGNAT (100.64.x.x) or link-local address
+- its address isn't inside a subnet configured on one of the NAS's own network interfaces. LAN devices often have public IPv6 addresses, and this keeps them from being flagged.
+- the NAS hasn't seen a MAC address for it. A MAC address means the device is on the same local network.
+
+Limits:
+- Traffic that comes in through a reverse proxy, a VPN or a tunnel (for example Tailscale or Cloudflare Tunnel) shows the proxy's or VPN's address instead. Clients on a VPN that gives them private addresses count as local.
+- Exposure only shows up when someone actually connects. A forwarded port nobody uses doesn't appear, so check your router for the full list.
+- Behind CGNAT, connections from the internet usually can't reach the NAS directly, so this card mostly stays empty.
 
 ## Limitations
 
