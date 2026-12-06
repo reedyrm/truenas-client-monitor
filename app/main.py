@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import collector, config, db, diagnostics
+from . import collector, config, db, diagnostics, exposure
 from .lookups import lookups
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -90,7 +90,17 @@ def summary(hours: float = Hours, direction: Direction = "inbound"):
 
 @app.get("/api/peers")
 def peers(hours: float = Hours, direction: Direction = "inbound"):
-    return [lookups.enrich(p) for p in db.peers(hours, direction)]
+    result = [lookups.enrich(p) for p in db.peers(hours, direction)]
+    if direction == "inbound":
+        return exposure.flag_peers(result)
+    for p in result:
+        p["internet"] = False  # the outbound view lists remote hosts the NAS connected to, not clients
+    return result
+
+
+@app.get("/api/exposure")
+def exposure_report(hours: float = Hours):
+    return exposure.report(hours)
 
 
 @app.get("/api/datasets")

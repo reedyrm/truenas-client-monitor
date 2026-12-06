@@ -14,6 +14,9 @@ CLIENTS = [
     ("192.168.1.60", "00:1a:2d:00:00:60", "hypervisor.lan", [("tcp", 3260, 2e6)]),
     ("192.168.1.77", "06:5e:91:00:00:77", "phone.lan", [("tcp", 8096, 6e5)]),
     ("192.168.1.90", "00:1a:2e:00:00:90", None, [("tcp", 445, 1e5)]),
+    # Streaming from outside the home through a forwarded Plex port (no MAC: not on the LAN).
+    ("203.0.113.45", None, "cpe-203-0-113-45.example-isp.net", [("tcp", 32400, 1.5e6)]),
+    ("198.51.100.23", None, None, [("tcp", 32400, 4e5)]),
 ]
 OUTBOUND = [
     ("203.0.113.10", "update-mirror.example", [("tcp", 443, 4e5)]),
@@ -37,6 +40,8 @@ GEO = {
     "203.0.113.10": {"country": "US", "country_name": "United States", "org": "Example Mirror Network", "asn": 64500},
     "198.51.100.7": {"country": "NL", "country_name": "Netherlands", "org": "Example Cloud Storage", "asn": 64501},
     "192.0.2.53": {"country": "DE", "country_name": "Germany", "org": "Example DNS", "asn": 64502},
+    "203.0.113.45": {"country": "US", "country_name": "United States", "org": "Example Home Broadband", "asn": 64503},
+    "198.51.100.23": {"country": "CA", "country_name": "Canada", "org": "Example Mobile Networks", "asn": 64504},
 }
 DATASET_OF = {"media": "tank/media", "projects": "tank/projects", "home": "tank/home", "photos": "tank/photos"}
 NFS_DATASET = "tank/backups"

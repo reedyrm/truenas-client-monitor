@@ -49,21 +49,28 @@ function networkText(p) {
   return parts.join(" · ");
 }
 
+function internetText(p) {
+  const where = [p.country_name, p.org].filter(Boolean).join(" · ");
+  return where ? `the internet (${where})` : "the internet";
+}
+
 function clientLabel(c) {
   return c.label || c.ip;
 }
 
 async function refresh() {
   try {
-    const [status, summary, peers, services, ts, datasets] = await Promise.all([
+    const inbound = ui.direction === "inbound";
+    const [status, summary, peers, services, ts, datasets, exposure] = await Promise.all([
       api("/api/status"),
       api(`/api/summary?${query()}`),
       api(`/api/peers?${query()}`),
       api(`/api/services?${query()}`),
       api(`/api/timeseries?${query()}`),
-      ui.direction === "inbound" ? api(`/api/datasets?hours=${ui.hours}`) : Promise.resolve([]),
+      inbound ? api(`/api/datasets?hours=${ui.hours}`) : Promise.resolve([]),
+      inbound ? api(`/api/exposure?hours=${ui.hours}`) : Promise.resolve({ internet_clients: 0, services: [] }),
     ]);
-    ui.data = { status, summary, peers, services, ts, datasets };
+    ui.data = { status, summary, peers, services, ts, datasets, exposure };
     render();
     document.getElementById("updated").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
     const typing = document.activeElement && document.activeElement.tagName === "INPUT";
@@ -79,6 +86,7 @@ function render() {
   renderTiles();
   renderTimeseries();
   renderServices();
+  renderExposure();
   renderDatasets();
   renderPeers();
 }
@@ -203,6 +211,26 @@ function renderServices() {
   barChart(chart, rows, { ariaLabel: "Data per purpose" });
 }
 
+function renderExposure() {
+  const card = document.getElementById("exposure-card");
+  const x = ui.data.exposure;
+  card.hidden = ui.direction !== "inbound" || !x.internet_clients;
+  if (card.hidden) return;
+  const n = x.internet_clients;
+  document.getElementById("exposure-sub").textContent =
+    `${n} client${n === 1 ? "" : "s"} connected from the internet in the ${rangeLabel()}. ` +
+    "That's expected for services you forward through your router, such as Plex. Anything else is worth checking.";
+  const from = (s) => [s.countries.slice(0, 3).join(", "), s.companies.slice(0, 2).join(", ")].filter(Boolean).join(" · ") || "—";
+  dataTable(document.getElementById("exposure-table"), [
+    { label: "Service", value: (s) => s.service },
+    { label: "Port", num: true, value: (s) => `${s.proto.toUpperCase()} ${s.port}` },
+    { label: "Clients", num: true, value: (s) => String(s.clients) },
+    { label: "Data", num: true, value: (s) => Fmt.bytes(s.to_peer + s.from_peer) },
+    { label: "From", value: from },
+    { label: "Last seen", num: true, value: (s) => Fmt.ago(s.last_seen) },
+  ], x.services);
+}
+
 function renderDatasets() {
   const card = document.getElementById("datasets-card");
   card.hidden = ui.direction !== "inbound";
@@ -275,7 +303,8 @@ function renderPeers() {
   body.replaceChildren(...peers.map((p) => {
     const open = () => openDrawer(p.ip);
     return el("tr", { tabindex: 0, onclick: open, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } } },
-      el("td", { class: "who" }, el("div", { class: "name", text: peerName(p) }),
+      el("td", { class: "who" }, el("div", { class: "name" }, peerName(p),
+          p.internet ? el("span", { class: "chip internet", title: "Connects from the internet", text: "Internet" }) : null),
         el("div", { class: "ip", text: [p.ip, p.mac].filter(Boolean).join(" · ") })),
       el("td", { class: "num", text: Fmt.bytes(p.to_peer) }),
       el("td", { class: "num", text: Fmt.bytes(p.from_peer) }),
@@ -340,6 +369,7 @@ async function renderDrawer(ip, focus) {
     fact("Maker", p.mac ? (p.vendor || "not in the IEEE registry") : null),
     fact("Company", p.org ? `${p.org}${p.asn ? ` (AS${p.asn})` : ""}` : null),
     fact("Country", p.country_name ? `${p.country_name} (${p.country})` : null),
+    fact("Connects from", ui.direction !== "inbound" ? null : p.internet ? internetText(p) : "your network"),
     fact("Reverse DNS", p.hostname || (ui.data.status.reverse_dns === false ? "off (REVERSE_DNS=false)" : "none")),
     fact("Last seen", p.last_seen ? Fmt.dateTime(p.last_seen) : "—"));
   const dsChart = el("div", { class: "chart" });
