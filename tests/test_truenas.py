@@ -69,3 +69,18 @@ def test_entry_paths_context_and_sample():
                                       {"path": "/mnt/p/z", "enabled": False}]) == ["/mnt/p/x", "/mnt/p/y"]
     s = truenas.sample([{"name": "x", "api_key": "secret", "nested": {"password": "p"}, "long": "y" * 500}])
     assert s["api_key"] == "(hidden)" and s["nested"]["password"] == "(hidden)" and len(s["long"]) < 210
+
+
+def test_error_text_is_short():
+    from app.truenas import error_text
+    err = {"code": -32001, "message": "Method call error",
+           "data": {"error": 13, "errname": "EACCES", "reason": "[EACCES] Not authorized", "trace": {"frames": []}}}
+    assert error_text(err) == "Not authorized (EACCES)"
+    assert error_text({"code": -32601, "message": "Method not found"}) == "Method not found"
+    assert error_text("plain") == "plain"
+
+
+def test_smb_status_hint_names_version():
+    from app.diagnostics import smb_status_hint
+    hint = smb_status_hint("25.10.1")
+    assert "25.10.1" in hint and "full admin" in hint

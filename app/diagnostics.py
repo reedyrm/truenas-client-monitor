@@ -118,6 +118,7 @@ def _api_checks(snap):
                       error or snap["api_status"], hint)
     checks = [head]
     calls = dict(client.calls) if client else {}
+    nas_version = str(((calls.get("system.info") or {}).get("sample") or {}).get("version") or "")
     for method, purpose in API_METHODS:
         call = calls.get(method)
         if not call:
@@ -130,10 +131,21 @@ def _api_checks(snap):
             hint = None
             if "ENOMETHOD" in call["error"] or "not found" in call["error"].lower():
                 hint = "This TrueNAS version doesn't have this method. Labels it provides will be missing."
+            elif method.startswith("smb.status") and "EACCES" in call["error"]:
+                hint = smb_status_hint(nas_version)
             elif "EPERM" in call["error"] or "permission" in call["error"].lower() or "not authorized" in call["error"].lower():
                 hint = "The API user lacks a read role for this. Give it the Read-Only Admin role."
             checks.append(_check(method, "fail", f"{purpose}: {call['error']}", hint))
     return checks
+
+
+def smb_status_hint(nas_version):
+    """TrueNAS 25.10 made smb.status internal, so only a full admin can call it; earlier versions allow Read-Only Admin."""
+    shown = f" ({nas_version})" if nas_version else ""
+    return (f"This TrueNAS version{shown} lets only full admins read SMB sessions; Read-Only Admin isn't enough "
+            "(TrueNAS 25.10 made smb.status internal). SMB clients and their traffic still show up, but without "
+            "their user name or share, and their dataset activity is listed as not attributed. A full-admin API key would restore them, but it can change "
+            "anything on the NAS, so keeping the read-only key is safer.")
 
 
 def _app_check(snap):

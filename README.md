@@ -119,7 +119,9 @@ If the icon doesn't change, some TrueNAS versions read the icon from the shared 
 
 ## Create a read-only API user
 
-TrueNAS SCALE 24.04 and later include a **Read-Only Administrator** role (`READONLY_ADMIN`). A user with this role can view all settings, shares and sessions but can't change anything. They also can't see secrets such as passwords or keys. That's everything the app needs.
+TrueNAS SCALE 24.04 and later include a **Read-Only Administrator** role (`READONLY_ADMIN`). A user with this role can view all settings, shares and sessions but can't change anything. They also can't see secrets such as passwords or keys. That's everything the app needs, with one exception on TrueNAS 25.10.
+
+> **TrueNAS 25.10: no SMB user names or shares with a read-only key.** In 25.10, TrueNAS made `smb.status` an internal method that only a full admin can call. With a Read-Only Admin key, SMB clients and their traffic still show up, but without their user name or share. Their dataset reads and writes are still counted, but under **Not attributed** instead of under each client. Diagnostics shows `smb.status` as "Not authorized (EACCES)". NFS and iSCSI are not affected. A full-admin API key would bring the SMB details back, but it lets the app change anything on the NAS, so keeping the read-only key is the safer choice. Earlier versions let Read-Only Admin read SMB sessions, and TrueNAS's development code allows it again.
 
 **1. Create the user.** Go to Credentials → Users → Add.
 
