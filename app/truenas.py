@@ -140,7 +140,7 @@ class Client:
             if str(message.get("id")) != str(call_id):
                 continue
             if message.get("error"):
-                raise TrueNASError(f"{method}: {message['error']}")
+                raise TrueNASError(f"{method}: {error_text(message['error'])}")
             return message.get("result")
 
     def try_call(self, method, params=None):
@@ -159,6 +159,17 @@ class Client:
             "sample": sample(result),
         }
         return result
+
+
+def error_text(error):
+    """A JSON-RPC error as one short line, such as "Not authorized (EACCES)", without the server's stack trace."""
+    if not isinstance(error, dict):
+        return str(error)
+    data = error.get("data") if isinstance(error.get("data"), dict) else {}
+    reason = str(data.get("reason") or error.get("message") or error)
+    errname = data.get("errname")
+    reason = re.sub(r"^\[[A-Z]+\]\s*", "", reason).strip()
+    return f"{reason} ({errname})" if errname else reason
 
 
 def _scrub(value):
