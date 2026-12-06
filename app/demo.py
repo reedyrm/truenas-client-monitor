@@ -33,6 +33,12 @@ CONTEXT = [
     ("192.168.1.90", "smb", "(connected, no share open)", "guest"),
 ]
 APP_PORTS = {("tcp", 32400): "plex", ("tcp", 8096): "jellyfin"}
+# Connections apps make themselves, identified by their container network.
+APP_OUTBOUND = [
+    ("203.0.113.80", "peer-swarm.example", "qbittorrent", [("tcp", 51413, 1.2e6)]),
+    ("192.0.2.140", "metadata.example", "plex", [("tcp", 443, 6e4)]),
+    ("198.51.100.90", "sync-relay.example", "nextcloud", [("tcp", 443, 2e5)]),
+]
 # Clearly fictional names; documentation-range IPs and private-use ASNs only.
 VENDORS = {"001A2B": "Example Media Devices", "001A2C": "Example Computers", "001A2D": "Example Servers",
            "001A2E": "Example Electronics"}
@@ -42,6 +48,9 @@ GEO = {
     "192.0.2.53": {"country": "DE", "country_name": "Germany", "org": "Example DNS", "asn": 64502},
     "203.0.113.45": {"country": "US", "country_name": "United States", "org": "Example Home Broadband", "asn": 64503},
     "198.51.100.23": {"country": "CA", "country_name": "Canada", "org": "Example Mobile Networks", "asn": 64504},
+    "203.0.113.80": {"country": "SE", "country_name": "Sweden", "org": "Example Residential ISP", "asn": 64505},
+    "192.0.2.140": {"country": "US", "country_name": "United States", "org": "Example Media Metadata", "asn": 64506},
+    "198.51.100.90": {"country": "FR", "country_name": "France", "org": "Example Hosting", "asn": 64507},
 }
 DATASET_OF = {"media": "tank/media", "projects": "tank/projects", "home": "tank/home", "photos": "tank/photos"}
 NFS_DATASET = "tank/backups"
@@ -63,7 +72,7 @@ def _dataset_rows(traffic_rows, rng):
         elif kind == "nfs":
             shares.setdefault(ip, []).append(NFS_DATASET)
     out = {}
-    for ts, ip, direction, _proto, port, _label, to_peer, from_peer in traffic_rows:
+    for ts, ip, direction, _proto, port, _label, to_peer, from_peer, *_ in traffic_rows:
         if direction != "inbound":
             continue
         if port in (445, 2049) and shares.get(ip):
@@ -102,6 +111,13 @@ def _rows_for_minute(ts, rng):
             up = rate * 60 * rng.uniform(0.2, 1.4)
             label = services.label("outbound", proto, port, APP_PORTS)
             rows.append((ts, ip, "outbound", proto, port, label, int(up), int(up * rng.uniform(0.05, 0.4))))
+    for ip, _, app, ports in APP_OUTBOUND:
+        for proto, port, rate in ports:
+            if rng.random() < 0.4:
+                continue
+            up = rate * 60 * rng.uniform(0.2, 1.4)
+            label = services.label("outbound", proto, port, APP_PORTS, app)
+            rows.append((ts, ip, "outbound", proto, port, label, int(up), int(up * rng.uniform(0.1, 0.8)), app))
     return rows
 
 
@@ -122,11 +138,12 @@ def seed(days=7):
             batch, io_batch = [], []
     db.add_traffic(batch)
     db.add_dataset_io(io_batch)
-    seen = {ip: mac for ip, mac, _, _ in CLIENTS} | {ip: None for ip, _, _ in OUTBOUND}
+    seen = ({ip: mac for ip, mac, _, _ in CLIENTS} | {ip: None for ip, _, _ in OUTBOUND}
+            | {ip: None for ip, *_ in APP_OUTBOUND})
     db.touch_peers(seen, now)
     for ip, _, host, _ in CLIENTS:
         db.set_hostname(ip, host)
-    for ip, host, _ in OUTBOUND:
+    for ip, host, *_ in OUTBOUND + APP_OUTBOUND:
         db.set_hostname(ip, host)
     db.add_context(CONTEXT, now)
 

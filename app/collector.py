@@ -29,6 +29,8 @@ class State:
         self.api_last_ok = None
         self.hostname = socket.gethostname()
         self.app_ports = {}
+        self.app_resolver = truenas.AppResolver()
+        self.app_bytes = 0  # bytes in the last poll attributed to an app by container address
         self.sessions = []
         self.nfs_exports = []
         self.client = None
@@ -49,6 +51,7 @@ class State:
                 "api_last_ok": self.api_last_ok,
                 "hostname": self.hostname,
                 "apps_mapped": len(self.app_ports),
+                "app_networks": len(self.app_resolver),
                 "zfs_available": self.zfs["available"],
                 "demo": config.DEMO,
                 "reverse_dns": config.REVERSE_DNS,
@@ -115,16 +118,18 @@ def collect_flows(nets):
     return mode, result
 
 
-def aggregate(deltas, app_ports, now):
+def aggregate(deltas, app_ports, now, resolver=None):
+    """Per-minute rows: (minute, peer, direction, proto, port, service, to_peer, from_peer, app)."""
     minute = now // 60 * 60
     totals = defaultdict(lambda: [0, 0])
     for flow, d_to, d_from in deltas:
-        key = (flow.peer_ip, flow.direction, flow.proto, flow.port)
+        app = (resolver.app_for(flow.local_ip) if resolver else None) or ""
+        key = (flow.peer_ip, flow.direction, flow.proto, flow.port, app)
         totals[key][0] += d_to
         totals[key][1] += d_from
     return [
-        (minute, ip, direction, proto, port, services.label(direction, proto, port, app_ports), t, f)
-        for (ip, direction, proto, port), (t, f) in totals.items()
+        (minute, ip, direction, proto, port, services.label(direction, proto, port, app_ports, app), t, f, app)
+        for (ip, direction, proto, port, app), (t, f) in totals.items()
     ]
 
 
@@ -173,7 +178,8 @@ def traffic_loop():
             now = int(time.time())
             with state.lock:
                 app_ports = dict(state.app_ports)
-            rows = aggregate(deltas, app_ports, now)
+                resolver = state.app_resolver
+            rows = aggregate(deltas, app_ports, now, resolver)
             if rows:
                 db.add_traffic(rows)
             try:
@@ -190,6 +196,7 @@ def traffic_loop():
                 state.last_poll = now
                 state.last_error = None
                 state.flows_seen = len(current)
+                state.app_bytes = sum(r[6] + r[7] for r in rows if r[8])
                 state.neighbors = len(neighbors)
         except Exception as exc:
             log.exception("poll failed")
@@ -213,6 +220,7 @@ def context_loop():
                 db.add_context(ctx.entries, now)
             with state.lock:
                 state.app_ports = ctx.app_ports
+                state.app_resolver = ctx.app_resolver
                 state.sessions = ctx.sessions
                 state.nfs_exports = ctx.nfs_exports
                 if ctx.hostname:

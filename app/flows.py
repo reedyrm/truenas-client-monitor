@@ -16,6 +16,7 @@ class Flow:
     port: int  # the NAS service port when inbound, the remote port when outbound
     to_peer: int  # cumulative bytes NAS -> peer
     from_peer: int  # cumulative bytes peer -> NAS
+    local_ip: str | None = None  # the NAS-side address: a container's IP when an app made or served the connection
 
 
 @dataclass
@@ -73,7 +74,7 @@ def normalize_ip(value):
 
 
 def _classify(proto, orig, reply, nets):
-    osrc, odst, rdst = orig.get("src"), orig.get("dst"), reply.get("dst")
+    osrc, odst, rsrc, rdst = orig.get("src"), orig.get("dst"), reply.get("src"), reply.get("dst")
     if not osrc or not odst:
         return None
     orig_bytes = int(orig.get("bytes", 0))
@@ -82,11 +83,13 @@ def _classify(proto, orig, reply, nets):
     if odst in nets.local_ips and osrc not in nets.local_ips:
         if nets.is_ignored_peer(osrc):
             return None
-        return "inbound", osrc, dport, reply_bytes, orig_bytes
+        # With port forwarding to a container (DNAT) the reply comes from the container's address.
+        return "inbound", osrc, dport, reply_bytes, orig_bytes, rsrc or odst
     if osrc in nets.local_ips or rdst in nets.local_ips:
         if nets.is_ignored_peer(odst):
             return None
-        return "outbound", odst, dport, orig_bytes, reply_bytes
+        # A container's outgoing connection keeps its own address as the original source (before NAT).
+        return "outbound", odst, dport, orig_bytes, reply_bytes, osrc
     return None
 
 
@@ -112,10 +115,10 @@ def parse_conntrack(text, nets):
         result = _classify(proto, tuples[0], tuples[1], nets)
         if not result:
             continue
-        direction, peer, port, to_peer, from_peer = result
+        direction, peer, port, to_peer, from_peer, local_ip = result
         o = tuples[0]
         key = ("ct", proto, o.get("src"), o.get("sport"), o.get("dst"), o.get("dport"))
-        flows.append(Flow(key, proto, direction, peer, port, to_peer, from_peer))
+        flows.append(Flow(key, proto, direction, peer, port, to_peer, from_peer, local_ip))
     return flows
 
 
@@ -159,7 +162,7 @@ def parse_ss(text, listening_ports, nets):
         else:
             direction, port = "outbound", peer_port
         key = ("ss", local_ip, local_port, peer_ip, peer_port)
-        flows.append(Flow(key, "tcp", direction, peer_ip, port, sent, received))
+        flows.append(Flow(key, "tcp", direction, peer_ip, port, sent, received, local_ip))
     return flows
 
 

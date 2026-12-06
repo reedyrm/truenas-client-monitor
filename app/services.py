@@ -43,7 +43,10 @@ OUTBOUND = {
 EPHEMERAL_START = 32768
 
 
-def label(direction, proto, port, app_ports):
+def label(direction, proto, port, app_ports, app=None):
+    """app: the app whose container made or served the connection, when known."""
+    if app:
+        return f"App: {app}"
     if direction == "inbound":
         app = app_ports.get((proto, port))
         if app:

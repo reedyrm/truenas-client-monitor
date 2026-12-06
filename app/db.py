@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS traffic (
     service TEXT NOT NULL,
     to_peer INTEGER NOT NULL DEFAULT 0,
     from_peer INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (ts, peer_ip, direction, proto, port)
+    app TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ts, peer_ip, direction, proto, port, app)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS traffic_dir_ts ON traffic(direction, ts);
 CREATE INDEX IF NOT EXISTS traffic_peer_ts ON traffic(peer_ip, ts);
@@ -63,20 +64,50 @@ def connect():
         conn.close()
 
 
+COPY_OLD_TRAFFIC = """INSERT INTO traffic (ts, peer_ip, direction, proto, port, service, to_peer, from_peer, app)
+    SELECT ts, peer_ip, direction, proto, port, service, to_peer, from_peer, '' FROM traffic_old"""
+
+
+def _migrate_traffic_app(conn):
+    """Adds the app column to the traffic primary key (SQLite can't alter one) in a single transaction.
+    If it's interrupted nothing changes, and it runs again at the next start."""
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN")
+        conn.execute("ALTER TABLE traffic RENAME TO traffic_old")
+        conn.execute("DROP INDEX IF EXISTS traffic_dir_ts")
+        conn.execute("DROP INDEX IF EXISTS traffic_peer_ts")
+        for statement in SCHEMA.split(";"):
+            if statement.strip():
+                conn.execute(statement)
+        conn.execute(COPY_OLD_TRAFFIC)
+        conn.execute("DROP TABLE traffic_old")
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.isolation_level = ""
+
+
 def init():
     os.makedirs(os.path.dirname(config.DB_PATH) or ".", exist_ok=True)
     with connect() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(traffic)")}
+        if columns and "app" not in columns:
+            _migrate_traffic_app(conn)  # databases from before app attribution
         conn.executescript(SCHEMA)
 
 
 def add_traffic(rows):
-    """rows: iterable of (minute_ts, peer_ip, direction, proto, port, service, to_peer, from_peer)."""
+    """rows: iterable of (minute_ts, peer_ip, direction, proto, port, service, to_peer, from_peer[, app])."""
+    rows = [tuple(r) if len(r) == 9 else (*r, "") for r in rows]
     with connect() as conn:
         conn.executemany(
-            """INSERT INTO traffic (ts, peer_ip, direction, proto, port, service, to_peer, from_peer)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT (ts, peer_ip, direction, proto, port) DO UPDATE SET
+            """INSERT INTO traffic (ts, peer_ip, direction, proto, port, service, to_peer, from_peer, app)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (ts, peer_ip, direction, proto, port, app) DO UPDATE SET
                    to_peer = to_peer + excluded.to_peer,
                    from_peer = from_peer + excluded.from_peer,
                    service = excluded.service""",
