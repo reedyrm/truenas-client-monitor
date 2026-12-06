@@ -15,6 +15,7 @@ from .lookups import lookups
 API_METHODS = [
     ("smb.status SESSIONS", "SMB sessions (who is connected)"),
     ("smb.status SHARES", "SMB open shares (which share each client uses)"),
+    ("audit.query SMB", "SMB sign-ins from the audit log (used when smb.status is refused)"),
     ("sharing.smb.query", "SMB share paths (maps shares to datasets)"),
     ("nfs.get_nfs3_clients", "NFSv3 clients"),
     ("nfs.get_nfs4_clients", "NFSv4 clients"),
@@ -121,7 +122,14 @@ def _api_checks(snap):
     nas_version = str(((calls.get("system.info") or {}).get("sample") or {}).get("version") or "")
     for method, purpose in API_METHODS:
         call = calls.get(method)
-        if not call:
+        if method == "audit.query SMB" and not call:
+            if not config.AUDIT_LOG:
+                checks.append(_check(method, "off", f"{purpose}: turned off (AUDIT_LOG=false)."))
+            elif (calls.get("smb.status SESSIONS") or {}).get("ok"):
+                checks.append(_check(method, "off", f"{purpose}: not needed, smb.status works."))
+            else:
+                checks.append(_check(method, "warn", f"{purpose}: not called yet."))
+        elif not call:
             checks.append(_check(method, "warn", f"{purpose}: not called yet."))
         elif call["ok"]:
             count = f"{call['count']} item(s)" if call.get("count") is not None else "returned a value"
@@ -132,6 +140,11 @@ def _api_checks(snap):
             if "ENOMETHOD" in call["error"] or "not found" in call["error"].lower():
                 hint = "This TrueNAS version doesn't have this method. Labels it provides will be missing."
             elif method.startswith("smb.status") and "EACCES" in call["error"]:
+                audit = calls.get("audit.query SMB") or {}
+                if audit.get("ok"):
+                    checks.append(_check(method, "warn", f"{purpose}: {call['error']}", smb_status_hint(
+                        nas_version, audit=True)))
+                    continue
                 hint = smb_status_hint(nas_version)
             elif "EPERM" in call["error"] or "permission" in call["error"].lower() or "not authorized" in call["error"].lower():
                 hint = "The API user lacks a read role for this. Give it the Read-Only Admin role."
@@ -139,9 +152,13 @@ def _api_checks(snap):
     return checks
 
 
-def smb_status_hint(nas_version):
+def smb_status_hint(nas_version, audit=False):
     """TrueNAS 25.10 made smb.status internal, so only a full admin can call it; earlier versions allow Read-Only Admin."""
     shown = f" ({nas_version})" if nas_version else ""
+    if audit:
+        return (f"This TrueNAS version{shown} lets only full admins read SMB sessions, so user names come from "
+                "the audit log instead. Shares appear only for shares with audit logging turned on (edit the "
+                "share, Advanced Options, Audit Logging).")
     return (f"This TrueNAS version{shown} lets only full admins read SMB sessions; Read-Only Admin isn't enough "
             "(TrueNAS 25.10 made smb.status internal). SMB clients and their traffic still show up, but without "
             "their user name or share, and their dataset activity is listed as not attributed. A full-admin API key would restore them, but it can change "
@@ -251,6 +268,7 @@ def report():
             "DASHBOARD_PASSWORD": "set" if config.DASHBOARD_PASSWORD else "not set",
             "LOOKUPS": config.LOOKUPS,
             "REVERSE_DNS": config.REVERSE_DNS,
+            "AUDIT_LOG": config.AUDIT_LOG,
             "DEMO": config.DEMO,
             "kernel": os.uname().release if hasattr(os, "uname") else None,
         },

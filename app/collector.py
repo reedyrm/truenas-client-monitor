@@ -15,6 +15,7 @@ log = logging.getLogger("collector")
 
 ACCT_PATH = "/proc/sys/net/netfilter/nf_conntrack_acct"
 PROC_CONNTRACK = "/proc/net/nf_conntrack"
+SMB_PORTS = {("tcp", 445), ("tcp", 139)}
 
 
 class State:
@@ -36,6 +37,7 @@ class State:
         self.client = None
         self.nets = None
         self.flows_seen = 0
+        self.smb_peers = set()  # addresses with an SMB connection to the NAS in the last poll
         self.neighbors = 0
         self.zfs = {"available": None, "datasets": 0, "pools": [], "error": None}
 
@@ -161,6 +163,11 @@ def dataset_rows(zfs_tracker, deltas, now):
     return [(minute, *row) for row in zfs.attribute(ds_deltas, by_dataset, zfs.file_service_bytes(deltas))]
 
 
+def smb_peers(current):
+    """Addresses with an SMB connection to the NAS among the flows of one poll."""
+    return {f.peer_ip for f in current if f.direction == "inbound" and (f.proto, f.port) in SMB_PORTS}
+
+
 def traffic_loop():
     trackers = {}
     zfs_tracker = zfs.CounterDeltas()
@@ -196,6 +203,7 @@ def traffic_loop():
                 state.last_poll = now
                 state.last_error = None
                 state.flows_seen = len(current)
+                state.smb_peers = smb_peers(current)
                 state.app_bytes = sum(r[6] + r[7] for r in rows if r[8])
                 state.neighbors = len(neighbors)
         except Exception as exc:
@@ -214,7 +222,9 @@ def context_loop():
         state.client = client
     while True:
         try:
-            ctx = truenas.fetch_context(client)
+            with state.lock:
+                peers = set(state.smb_peers)
+            ctx = truenas.fetch_context(client, peers)
             now = int(time.time())
             if ctx.entries:
                 db.add_context(ctx.entries, now)

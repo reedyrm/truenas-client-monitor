@@ -22,6 +22,10 @@ services:
       LOOKUPS: "true"
       # REVERSE_DNS: look up device and host names through the NAS's DNS servers.
       REVERSE_DNS: "true"
+      # AUDIT_LOG: on TrueNAS 25.10, where a read-only key can't list SMB sessions,
+      # read SMB user names (and shares, if share auditing is on) from the TrueNAS
+      # audit log. Stays on the NAS.
+      AUDIT_LOG: "true"
     volumes:
       - monitor-data:/data
 
