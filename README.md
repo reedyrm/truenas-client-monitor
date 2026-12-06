@@ -28,7 +28,7 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 |---|---|---|
 | Kernel connection tracking (`conntrack`) | Bytes per client for every protocol, including traffic to apps | `net.netfilter.nf_conntrack_acct = 1` |
 | `ss` socket counters (automatic fallback) | Bytes per client for TCP connections to the NAS itself | nothing |
-| TrueNAS API (`smb.status`, `nfs.get_nfs*_clients`, `iscsi.global.sessions`, `app.query`, `sharing.smb.query`, `sharing.nfs.query`) | Shares, users, exports, targets, app ports | a read-only API key |
+| TrueNAS API (`smb.status` or the SMB `audit.query` log, `nfs.get_nfs*_clients`, `iscsi.global.sessions`, `app.query`, `sharing.smb.query`, `sharing.nfs.query`) | Shares, users, exports, targets, app ports | a read-only API key |
 | ZFS kstats (`/proc/spl/kstat/zfs/<pool>/objset-*`) | Bytes read and written per dataset | nothing (visible to containers on TrueNAS SCALE) |
 | IEEE registry and DB-IP Lite (downloaded monthly) | Device maker, company and country | internet access from the NAS, or `LOOKUPS=false` |
 
@@ -119,9 +119,15 @@ If the icon doesn't change, some TrueNAS versions read the icon from the shared 
 
 ## Create a read-only API user
 
-TrueNAS SCALE 24.04 and later include a **Read-Only Administrator** role (`READONLY_ADMIN`). A user with this role can view all settings, shares and sessions but can't change anything. They also can't see secrets such as passwords or keys. That's everything the app needs, with one exception on TrueNAS 25.10.
+TrueNAS SCALE 24.04 and later include a **Read-Only Administrator** role (`READONLY_ADMIN`). A user with this role can view all settings, shares and sessions but can't change anything. They also can't see secrets such as passwords or keys. That's everything the app needs. TrueNAS 25.10 has one gap, which the app works around.
 
-> **TrueNAS 25.10: no SMB user names or shares with a read-only key.** In 25.10, TrueNAS made `smb.status` an internal method that only a full admin can call. With a Read-Only Admin key, SMB clients and their traffic still show up, but without their user name or share. Their dataset reads and writes are still counted, but under **Not attributed** instead of under each client. Diagnostics shows `smb.status` as "Not authorized (EACCES)". NFS and iSCSI are not affected. A full-admin API key would bring the SMB details back, but it lets the app change anything on the NAS, so keeping the read-only key is the safer choice. Earlier versions let Read-Only Admin read SMB sessions, and TrueNAS's development code allows it again.
+> **TrueNAS 25.10: SMB details come from the audit log.** In 25.10, TrueNAS made `smb.status` an internal method that only a full admin can call, so Diagnostics shows it as "Not authorized (EACCES)". With `AUDIT_LOG` on, which is the default, the app reads SMB sign-ins from the TrueNAS audit log instead. Read-Only Admin can read that log.
+>
+> - **User names:** TrueNAS always logs SMB sign-ins, so each SMB client's user name still appears.
+> - **Shares:** TrueNAS logs which share a client opens only for shares with audit logging on. To turn it on, edit the share, open **Advanced Options** and tick **Audit Logging**. Without it, SMB clients show "(signed in, share not in audit log)", and their dataset reads and writes go under **Not attributed** instead of under each client.
+> - **Not affected:** NFS and iSCSI.
+>
+> A full-admin API key would avoid the gap, but it lets the app change anything on the NAS, so keeping the read-only key is the safer choice. Earlier versions let Read-Only Admin read SMB sessions, and TrueNAS's development code allows it again.
 
 **1. Create the user.** Go to Credentials → Users → Add.
 
@@ -159,6 +165,7 @@ To revoke access later, delete the API key, or disable the user.
 | `RETENTION_DAYS` | `30` | History kept |
 | `LOOKUPS` | `true` | Download the device-maker and IP-location databases monthly |
 | `REVERSE_DNS` | `true` | Look up device and host names through the NAS's DNS servers. `false` turns these lookups off; name devices in the dashboard instead |
+| `AUDIT_LOG` | `true` | When TrueNAS refuses `smb.status` (25.10 with a read-only key), read SMB user names and shares from the TrueNAS audit log instead. Read on the NAS; nothing leaves it |
 | `ZFS_KSTAT_DIR` | `/proc/spl/kstat/zfs` | Where the ZFS dataset counters are read from |
 | `DEMO` | `false` | Fill the dashboard with simulated data, clearly marked as such |
 

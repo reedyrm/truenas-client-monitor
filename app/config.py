@@ -27,6 +27,8 @@ DASHBOARD_PASSWORD = _env("DASHBOARD_PASSWORD")
 DEMO = _bool("DEMO", "false")
 LOOKUPS = _bool("LOOKUPS", "true")
 REVERSE_DNS = _bool("REVERSE_DNS", "true")
+# Read SMB sign-ins from the TrueNAS audit log when smb.status is refused (TrueNAS 25.10 with a read-only key).
+AUDIT_LOG = _bool("AUDIT_LOG", "true")
 ZFS_KSTAT_DIR = _env("ZFS_KSTAT_DIR", "/proc/spl/kstat/zfs")
 _version, _, _commit = _env("APP_VERSION", "dev").partition("+")
 APP_VERSION = f"{_version} ({_commit[:7]})" if _commit else _version

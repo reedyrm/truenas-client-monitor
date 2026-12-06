@@ -12,6 +12,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 import websocket
 
+from . import config
+
 log = logging.getLogger("truenas")
 
 IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
@@ -143,8 +145,8 @@ class Client:
                 raise TrueNASError(f"{method}: {error_text(message['error'])}")
             return message.get("result")
 
-    def try_call(self, method, params=None):
-        name = " ".join([method, *map(str, params or [])])
+    def try_call(self, method, params=None, label=None, sampler=None):
+        name = label or " ".join([method, *map(str, params or [])])
         started = time.monotonic()
         try:
             result = self.call(method, params)
@@ -156,7 +158,7 @@ class Client:
         self.calls[name] = {
             "ok": True, "error": None, "at": int(time.time()), "ms": round((time.monotonic() - started) * 1000),
             "count": len(result) if isinstance(result, (list, dict)) else None,
-            "sample": sample(result),
+            "sample": (sampler or sample)(result),
         }
         return result
 
@@ -219,6 +221,65 @@ def parse_smb(sessions, shares, share_paths):
         ip = extract_ip(_first(s, "remote_machine", "hostname"))
         if ip:
             entries.append((ip, "smb", "(connected, no share open)", _first(s, "username", "user") or ""))
+    return entries
+
+
+AUDIT_WINDOW = 14 * 86400  # an SMB session can stay signed in for days, so look back two weeks
+AUDIT_LIMIT = 1000
+AUDIT_EVENTS = ["AUTHENTICATION", "CONNECT", "DISCONNECT"]
+AUDIT_SAMPLE_KEYS = ("event", "success", "address", "username", "service_data", "message_timestamp")
+
+
+def audit_query_params(now):
+    """audit.query arguments: the newest SMB sign-in, connect and disconnect events of the last two weeks."""
+    return [{
+        "services": ["SMB"],
+        "query-filters": [["event", "in", AUDIT_EVENTS], ["message_timestamp", ">", int(now) - AUDIT_WINDOW]],
+        "query-options": {"limit": AUDIT_LIMIT, "order_by": ["-message_timestamp"]},
+    }]
+
+
+def audit_sample(rows):
+    """Only the fields the app uses, so the Diagnostics report doesn't carry workstation names, domains or SIDs."""
+    first = next(iter(_as_list(rows)), None)
+    if not isinstance(first, dict):
+        return sample(rows)
+    return _scrub({k: first.get(k) for k in AUDIT_SAMPLE_KEYS})
+
+
+def parse_smb_audit(rows, smb_peers, share_paths):
+    """SMB sessions rebuilt from the TrueNAS audit log, for when smb.status is refused.
+
+    A successful AUTHENTICATION gives the user signed in from an address. CONNECT and DISCONNECT give the
+    share, but TrueNAS records those only for shares with audit logging turned on. Old sign-ins stay in
+    the log after the client leaves, so only addresses with SMB traffic right now (smb_peers) are used.
+    """
+    users, shares = {}, {}
+    events = [r for r in _as_list(rows) if isinstance(r, dict) and r.get("success", True)]
+    for r in sorted(events, key=lambda r: r.get("message_timestamp") or 0):
+        ip = extract_ip(r.get("address")) or extract_ip((r.get("event_data") or {}).get("remoteAddress"))
+        if not ip or ip not in smb_peers:
+            continue
+        event = r.get("event")
+        share = (r.get("service_data") or {}).get("service")
+        if event == "AUTHENTICATION":
+            if r.get("username"):
+                users[ip] = r["username"]
+        elif event == "CONNECT" and share and share != "IPC$":
+            shares.setdefault(ip, set()).add(share)
+            if r.get("username"):
+                users[ip] = r["username"]
+        elif event == "DISCONNECT" and share:
+            shares.get(ip, set()).discard(share)
+    entries = []
+    for ip in sorted(set(users) | set(shares)):
+        user = users.get(ip, "")
+        open_shares = sorted(shares.get(ip, ()))
+        for share in open_shares:
+            path = share_paths.get(share)
+            entries.append((ip, "smb", f"{share} ({path})" if path else share, user))
+        if not open_shares:
+            entries.append((ip, "smb", "(signed in, share not in audit log)", user))
     return entries
 
 
@@ -384,7 +445,8 @@ class AppResolver:
         return None
 
 
-def fetch_context(client):
+def fetch_context(client, smb_peers=()):
+    """smb_peers: addresses with SMB traffic right now, used to read sign-ins from the audit log."""
     if not client.connected:
         client.connect()  # raises, so an unreachable API or a rejected key is reported instead of hidden
     share_paths = {
@@ -392,11 +454,13 @@ def fetch_context(client):
         for s in _as_list(client.try_call("sharing.smb.query"))
         if isinstance(s, dict)
     }
-    entries = parse_smb(
-        client.try_call("smb.status", ["SESSIONS"]),
-        client.try_call("smb.status", ["SHARES"]),
-        share_paths,
-    )
+    smb_sessions = client.try_call("smb.status", ["SESSIONS"])
+    entries = parse_smb(smb_sessions, client.try_call("smb.status", ["SHARES"]), share_paths)
+    if smb_sessions is None and config.AUDIT_LOG:
+        # smb.status was refused (TrueNAS 25.10 allows it only for full admins): use the audit log instead.
+        rows = client.try_call("audit.query", audit_query_params(time.time()), label="audit.query SMB",
+                               sampler=audit_sample)
+        entries += parse_smb_audit(rows, set(smb_peers), share_paths)
     entries += parse_nfs(client.try_call("nfs.get_nfs3_clients"), client.try_call("nfs.get_nfs4_clients"))
     entries += parse_iscsi(client.try_call("iscsi.global.sessions"))
     apps = client.try_call("app.query")

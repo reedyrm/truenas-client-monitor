@@ -84,3 +84,65 @@ def test_smb_status_hint_names_version():
     from app.diagnostics import smb_status_hint
     hint = smb_status_hint("25.10.1")
     assert "25.10.1" in hint and "full admin" in hint
+
+
+def _audit(event, ip, ts, user="", share=None, success=True):
+    return {"event": event, "address": ip, "message_timestamp": ts, "username": user, "success": success,
+            "service_data": {"service": share}, "event_data": {"remoteAddress": f"ipv4:{ip}:50000"}}
+
+
+def test_parse_smb_audit_users_and_shares():
+    from app.truenas import parse_smb_audit
+    rows = [  # newest first, as audit.query returns them
+        _audit("DISCONNECT", "192.168.1.31", 50, share="old"),
+        _audit("CONNECT", "192.168.1.31", 40, user="alex", share="projects"),
+        _audit("CONNECT", "192.168.1.31", 30, user="alex", share="old"),
+        _audit("AUTHENTICATION", "192.168.1.31", 20, user="alex"),
+        _audit("AUTHENTICATION", "192.168.1.40", 25, user="sam"),
+        _audit("AUTHENTICATION", "192.168.1.40", 26, user="mallory", success=False),
+        _audit("AUTHENTICATION", "192.168.1.99", 10, user="gone"),  # no SMB traffic now
+    ]
+    entries = parse_smb_audit(rows, {"192.168.1.31", "192.168.1.40"}, {"projects": "/mnt/tank/projects"})
+    assert entries == [
+        ("192.168.1.31", "smb", "projects (/mnt/tank/projects)", "alex"),
+        ("192.168.1.40", "smb", "(signed in, share not in audit log)", "sam"),
+    ]
+    assert parse_smb_audit(None, {"192.168.1.31"}, {}) == []
+
+
+def test_audit_query_params_and_sample():
+    from app.truenas import audit_query_params, audit_sample
+    params = audit_query_params(1_000_000)[0]
+    assert params["services"] == ["SMB"] and params["query-options"]["limit"] == 1000
+    row = _audit("AUTHENTICATION", "192.168.1.31", 5, user="alex")
+    row["event_data"]["workstation"] = "ALEX-PC"
+    assert "event_data" not in audit_sample([row]) and audit_sample([row])["username"] == "alex"
+
+
+class _FakeClient:
+    connected = True
+
+    def __init__(self, results):
+        self.results, self.called = results, []
+
+    def try_call(self, method, params=None, label=None, sampler=None):
+        self.called.append(label or method)
+        return self.results.get(label or method)
+
+
+def test_fetch_context_falls_back_to_audit(monkeypatch):
+    from app import config, truenas
+    monkeypatch.setattr(config, "AUDIT_LOG", True)
+    client = _FakeClient({"audit.query SMB": [_audit("AUTHENTICATION", "192.168.1.31", 5, user="alex")]})
+    ctx = truenas.fetch_context(client, {"192.168.1.31"})
+    assert ("192.168.1.31", "smb", "(signed in, share not in audit log)", "alex") in ctx.entries
+
+    monkeypatch.setattr(config, "AUDIT_LOG", False)
+    client = _FakeClient({})
+    truenas.fetch_context(client, {"192.168.1.31"})
+    assert "audit.query SMB" not in client.called
+
+    monkeypatch.setattr(config, "AUDIT_LOG", True)
+    client = _FakeClient({"smb.status": []})  # smb.status works: no audit query
+    truenas.fetch_context(client, {"192.168.1.31"})
+    assert "audit.query SMB" not in client.called
