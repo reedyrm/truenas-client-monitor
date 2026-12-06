@@ -15,7 +15,7 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 - **Purpose:** traffic is labelled with your installed apps' published ports (read from the TrueNAS API) and well-known services (SMB, NFS, iSCSI, SSH, rsync, the web UI and others).
 - **Share and session context from the TrueNAS API:** SMB share, dataset path and user; NFS exports; iSCSI targets.
 - **Per-dataset data:** how much was read from and written to each ZFS dataset, with an estimate of which clients it came from.
-- **Outbound view:** what the NAS itself connects to, such as cloud sync, updates and replication.
+- **Outbound view:** what the NAS and its apps connect to, such as cloud sync, updates and replication. Connections an app makes itself are named after the app (for example "App: qbittorrent"), so you can see which app is downloading or uploading, and to where.
 - **Device names:** from reverse DNS, MAC addresses from the neighbour table, and names you set in the UI.
 - **Device maker, company and country:** the maker behind each MAC address (for example "Raspberry Pi Foundation"), and the company and country behind public IP addresses (for example "Google LLC · United States"). See [Where maker, company and country come from](#where-maker-company-and-country-come-from).
 - **Clients from the internet:** clients connecting from outside your network get an **Internet** tag, and an **Exposed to the internet** card lists the services they reach and where they connect from. See [Clients from the internet](#clients-from-the-internet).
@@ -33,6 +33,8 @@ It runs as a single container installed with **Apps → Discover Apps → Instal
 | IEEE registry and DB-IP Lite (downloaded monthly) | Device maker, company and country | internet access from the NAS, or `LOOKUPS=false` |
 
 The collector polls every 10 seconds and stores per-minute totals. It does not capture packets and never reads file contents.
+
+**How apps are identified.** TrueNAS runs each app in its own container network. The app reads each app's network from the TrueNAS API (`app.query`), and the kernel's connection table shows which container address a connection came from or was forwarded to. Together they name the app, both for traffic to its ports and for connections it makes itself. The Diagnostics page lists the apps it identified.
 
 **How dataset data is linked to clients.** ZFS counts bytes per dataset but not who asked for them. Every poll, the app splits each dataset's reads among the clients that had an SMB or NFS session open on it, in proportion to the data each pulled over SMB/NFS in those 10 seconds. Writes are split by the data each sent. A client is never credited with more than it moved over the network. What's left (apps such as Plex reading media, local jobs, replication) shows as "Apps, local jobs or unknown". These are estimates: they're accurate when one client uses a share at a time, and approximate when several do.
 
@@ -231,6 +233,8 @@ Limits:
 - Dataset counters count reads served from cache too, so a dataset can show more reads than the disks did. Scrubs and resilvers aren't counted.
 - Services on non-standard ports appear as `TCP <port>` unless they belong to an installed app.
 - In `ss` fallback mode, traffic to apps running in bridge-networked containers is not visible.
+- Apps are identified by their container network, which only works for apps with their own network (the TrueNAS default). Apps set to use host networking share the NAS's address, so their own connections show as the NAS.
+- Apps on other servers that use the NAS (for example over NFS) show as that server. The NAS can't see which app on the server made a request; giving each app its own dataset makes the Datasets view show it.
 
 ## Development
 

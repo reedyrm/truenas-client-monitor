@@ -289,11 +289,88 @@ class Context:
     app_ports: dict = field(default_factory=dict)
     hostname: str | None = None
     nfs_exports: list = field(default_factory=list)
+    app_resolver: "AppResolver" = field(default_factory=lambda: AppResolver())
 
     @property
     def sessions(self):
         """[(peer_ip, kind, path or None)] for file-share sessions."""
         return [(ip, kind, entry_path(kind, detail)) for ip, kind, detail, _ in self.entries if kind in ("smb", "nfs")]
+
+
+SUBNET_KEYS = {"subnet", "Subnet"}
+IP_KEYS = {"IPAddress", "ip_address", "GlobalIPv6Address", "ipv4_address", "ipv6_address"}
+
+
+def _walk(value, found):
+    """Collects container subnets and addresses anywhere inside an app's workload description."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, str) and item:
+                if key in SUBNET_KEYS:
+                    found[0].add(item)
+                elif key in IP_KEYS:
+                    found[1].add(item.split("/", 1)[0])
+            else:
+                _walk(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _walk(item, found)
+
+
+def parse_app_networks(apps):
+    """Returns (subnets, addresses): [(ip_network, app)] and {container_ip: app} from app.query.
+
+    TrueNAS gives each app its own Docker network. A subnet listed by more than one app (a shared
+    network) can't identify an app on its own, so it's left out; exact container addresses still are.
+    """
+    subnet_apps, addresses = {}, {}
+    for app in _as_list(apps):
+        if not isinstance(app, dict):
+            continue
+        name = _first(app, "name", "id")
+        if not name:
+            continue
+        found = (set(), set())
+        _walk(app.get("active_workloads") or {}, found)
+        for subnet in found[0]:
+            try:
+                net = ipaddress.ip_network(subnet, strict=False)
+            except ValueError:
+                continue
+            subnet_apps.setdefault(net, set()).add(name)
+        for ip in found[1]:
+            try:
+                addresses[str(ipaddress.ip_address(ip))] = name
+            except ValueError:
+                continue
+    subnets = [(net, next(iter(names))) for net, names in subnet_apps.items() if len(names) == 1]
+    subnets.sort(key=lambda item: item[0].prefixlen, reverse=True)
+    return subnets, addresses
+
+
+class AppResolver:
+    """Maps a container address to the app it belongs to."""
+
+    def __init__(self, subnets=(), addresses=None):
+        self.subnets = list(subnets)
+        self.addresses = dict(addresses or {})
+
+    def __len__(self):
+        return len(set(self.addresses.values()) | {name for _, name in self.subnets})
+
+    def app_for(self, ip):
+        if not ip:
+            return None
+        if ip in self.addresses:
+            return self.addresses[ip]
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return None
+        for net, name in self.subnets:
+            if addr.version == net.version and addr in net:
+                return name
+        return None
 
 
 def fetch_context(client):
@@ -311,7 +388,9 @@ def fetch_context(client):
     )
     entries += parse_nfs(client.try_call("nfs.get_nfs3_clients"), client.try_call("nfs.get_nfs4_clients"))
     entries += parse_iscsi(client.try_call("iscsi.global.sessions"))
-    app_ports = parse_app_ports(client.try_call("app.query"))
+    apps = client.try_call("app.query")
+    app_ports = parse_app_ports(apps)
+    app_resolver = AppResolver(*parse_app_networks(apps))
     info = client.try_call("system.info") or {}
     nfs_exports = parse_nfs_exports(client.try_call("sharing.nfs.query"))
-    return Context(entries, app_ports, info.get("hostname"), nfs_exports)
+    return Context(entries, app_ports, info.get("hostname"), nfs_exports, app_resolver)

@@ -20,7 +20,7 @@ API_METHODS = [
     ("nfs.get_nfs4_clients", "NFSv4 clients"),
     ("sharing.nfs.query", "NFS exports (maps NFSv4 clients to datasets)"),
     ("iscsi.global.sessions", "iSCSI sessions"),
-    ("app.query", "Installed apps and their ports"),
+    ("app.query", "Installed apps, their ports and container networks"),
     ("system.info", "NAS name"),
 ]
 
@@ -136,6 +136,27 @@ def _api_checks(snap):
     return checks
 
 
+def _app_check(snap):
+    if not config.TRUENAS_API_KEY:
+        return _check("App identification", "off", "Needs the TrueNAS API key.")
+    resolver = collector.state.app_resolver
+    if snap["api_status"] != "connected":
+        return _check("App identification", "warn", "Waiting for the TrueNAS API.")
+    if len(resolver):
+        names = sorted(set(resolver.addresses.values()) | {n for _, n in resolver.subnets})
+        return _check("App identification", "ok",
+                      f"{len(names)} app(s) identified by their container network: {', '.join(names[:12])}"
+                      + ("…" if len(names) > 12 else "") + ".",
+                      data={"subnets": {str(net): name for net, name in resolver.subnets},
+                            "container_addresses": resolver.addresses})
+    if snap["apps_mapped"]:
+        return _check("App identification", "warn",
+                      "TrueNAS lists apps but not their container networks, so traffic apps start themselves "
+                      "(downloads, uploads, sync) shows as the NAS. Traffic to app ports is still labelled.",
+                      "Send the app.query sample above in an issue so the app can learn this TrueNAS version's format.")
+    return _check("App identification", "ok", "No apps with their own container network are running.")
+
+
 def _zfs_check():
     z = dict(collector.state.zfs)
     if z["available"] is None:
@@ -201,7 +222,8 @@ def report():
     if config.DEMO:
         checks = [_check("Demo mode", "warn", "DEMO=true: all data is simulated and no checks run against the NAS.")]
     else:
-        checks = _collector_checks(snap) + _api_checks(snap) + [_zfs_check()] + _lookup_checks() + [_exposure_check(), _db_check()]
+        checks = (_collector_checks(snap) + _api_checks(snap) + [_app_check(snap), _zfs_check()] + _lookup_checks()
+                  + [_exposure_check(), _db_check()])
     return {
         "generated_at": int(time.time()),
         "version": config.APP_VERSION,
