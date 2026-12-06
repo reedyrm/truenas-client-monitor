@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 RUN apt-get update \
     && apt-get upgrade -y \
@@ -7,7 +7,9 @@ RUN apt-get update \
 
 WORKDIR /srv
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip is only needed to install the app. Removing it afterwards drops its bundled copies of
+# urllib3, msgpack and setuptools, which security scanners flag and the app never uses.
+RUN pip install --no-cache-dir -r requirements.txt     && pip uninstall -y pip     && rm -rf /usr/local/lib/python3*/ensurepip
 COPY app ./app
 
 ARG APP_VERSION=dev
