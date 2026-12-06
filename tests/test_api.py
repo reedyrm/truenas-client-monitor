@@ -84,3 +84,12 @@ def test_fastapi_telemetry_is_off(monkeypatch):
     monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
     cfg = main.app._telemetry
     assert not any(cfg[k] for k in ("tracing", "metrics", "logs", "operation_spans", "auto_configure"))
+
+
+def test_pages_bust_stale_assets(client, monkeypatch):
+    monkeypatch.setattr(config, "APP_VERSION", "1.0.1+abc")
+    for path in ("/", "/diagnostics"):
+        r = client.get(path)
+        assert r.headers["cache-control"] == "no-cache"
+        assert '/static/app.css?v=1.0.1%2Babc"' in r.text and '/static/app.css"' not in r.text
+    assert client.get("/static/app.css").headers["cache-control"] == "no-cache"
