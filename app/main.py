@@ -1,12 +1,14 @@
 import base64
 import logging
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -54,17 +56,41 @@ async def basic_auth(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def revalidate_pages(request: Request, call_next):
+    """Makes browsers check for a newer page, script or stylesheet on every load. Without this they can keep
+    using an old app.css or app.js for days after the app is updated, which breaks the layout. An unchanged
+    file costs only a quick check (the reply is "304 Not Modified")."""
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/diagnostics") or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+ASSET_REF = re.compile(r'(/static/[\w.-]+\.(?:css|js))"')
+
+
+def page(name):
+    """Serves an HTML page with the app version on its script and stylesheet links (app.css?v=...), so a
+    browser fetches fresh copies right after an update instead of mixing new pages with old cached files."""
+    with open(os.path.join(STATIC_DIR, name), encoding="utf-8") as f:
+        html = f.read()
+    version = quote(config.APP_VERSION, safe="")
+    return HTMLResponse(ASSET_REF.sub(lambda m: f'{m.group(1)}?v={version}"', html))
 
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return page("index.html")
 
 
 @app.get("/diagnostics")
 def diagnostics_page():
-    return FileResponse(os.path.join(STATIC_DIR, "diagnostics.html"))
+    return page("diagnostics.html")
 
 
 @app.get("/healthz")
